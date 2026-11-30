@@ -579,7 +579,7 @@ impl Worker {
                 session: name(),
                 client,
             },
-            SessionEvent::AgentState { .. } => return,
+            SessionEvent::AgentState { .. } | SessionEvent::WindowState { .. } => return,
         };
         self.emit(&event);
     }

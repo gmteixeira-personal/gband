@@ -5,9 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use gband_core::layout::WindowId;
 use gband_lua::server::{Host, SessionView};
 use gband_protocol::{Answer, Operation, Requirement, ServerMessage, SessionName, Value};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::channel::Settling;
+use crate::event::{Bus, Published, SessionEvent};
 use crate::registry::SessionHandle;
 
 pub const QUEUE_LIMIT: usize = 256;
@@ -247,18 +248,41 @@ impl Hub {
         let Some(state) = inner.states.get_mut(&(session.clone(), window)) else {
             return;
         };
-        match &value {
+        let previous = match &value {
             Some(value) => state.insert(key.to_owned(), value.clone()),
             None => state.remove(key),
         };
+        if previous == value {
+            return;
+        }
         inner.send_to(
             Some(session),
             &ServerMessage::WindowState {
                 window,
                 key: key.to_owned(),
-                value,
+                value: value.clone(),
             },
         );
+        if let Some(handle) = inner.sessions.get(session) {
+            handle.events.send(SessionEvent::WindowState {
+                window,
+                key: key.to_owned(),
+                value,
+                previous,
+            });
+        }
+    }
+
+    pub fn watch(&self, bus: &Bus) -> (broadcast::Receiver<Published>, HashMap<WindowId, State>) {
+        let inner = self.lock();
+        let events = bus.subscribe();
+        let states = inner
+            .states
+            .iter()
+            .filter(|((name, _), _)| name == bus.session())
+            .map(|((_, window), state)| (*window, state.clone()))
+            .collect();
+        (events, states)
     }
 
     pub fn emit(&self, name: String, data: Value, session: Option<SessionName>) {
@@ -481,6 +505,38 @@ mod tests {
         assert_eq!(hub.state(&work, WindowId(1)), None);
         hub.set_state(&work, WindowId(1), "agent", Some(Value::Nil));
         assert!(drain(&mut receiver).is_empty());
+    }
+
+    #[test]
+    fn set_state_publishes_the_previous_value() {
+        let hub = Hub::default();
+        let work = name("work");
+        let sender = crate::event::channel();
+        let bus = Bus::new(sender.clone(), work.clone());
+        hub.add_session(Arc::new(SessionHandle::idle(bus)));
+        hub.window_opened(&work, WindowId(1));
+        let mut events = sender.subscribe();
+        hub.set_state(&work, WindowId(1), "note", Some(Value::string("x")));
+        hub.set_state(&work, WindowId(1), "note", Some(Value::string("x")));
+        hub.set_state(&work, WindowId(1), "note", Some(Value::string("y")));
+        hub.set_state(&work, WindowId(1), "note", None);
+        let published: Vec<SessionEvent> =
+            std::iter::from_fn(|| events.try_recv().ok().map(|published| published.event))
+                .collect();
+        let change = |value: Option<&str>, previous: Option<&str>| SessionEvent::WindowState {
+            window: WindowId(1),
+            key: "note".to_owned(),
+            value: value.map(Value::string),
+            previous: previous.map(Value::string),
+        };
+        assert_eq!(
+            published,
+            [
+                change(Some("x"), None),
+                change(Some("y"), Some("x")),
+                change(None, Some("y")),
+            ]
+        );
     }
 
     #[test]

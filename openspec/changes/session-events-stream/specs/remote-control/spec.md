@@ -26,8 +26,8 @@
 `gband events` SHALL print to standard output one JSON object per line, each followed by a newline, and SHALL flush each line before it reads the next message. Each object SHALL hold `event`, the name of what it reports, and the fields its requirement below gives. The lines SHALL follow the order of the session event bus.
 
 #### Scenario: One event per line
-- **WHEN** `gband events` streams a session with one band, and a client opens a window there
-- **THEN** standard output holds the line `{"event":"WindowOpened","window":2,"band":1}`, then a `BandAdded` line, each its own line, with keys in any order
+- **WHEN** `gband events` streams a session whose band 1 holds window 1, and a client opens a window in the empty band 2
+- **THEN** standard output holds the line `{"event":"WindowOpened","window":2,"band":2}`, then `{"event":"BandAdded","band":3,"position":2}`, each its own line, with keys in any order
 
 #### Scenario: Read line by line
 - **WHEN** a program reads `gband events` one line at a time, and a window's state changes

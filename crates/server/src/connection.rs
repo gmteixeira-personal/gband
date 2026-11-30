@@ -10,19 +10,21 @@ use gband_core::geometry::{CellSize, Size};
 use gband_core::layout::{SessionAction, WindowId};
 use gband_protocol::{
     Answer, ClientMessage, Entry, Hello, HelloReply, MessageReader, MessageWriter, Operation,
-    PROTOCOL_VERSION, Process, ServerMessage, SessionName, Target, decode, leading_version,
+    PROTOCOL_VERSION, Process, ServerMessage, SessionName, StreamEvent, Target, decode,
+    leading_version,
 };
 use serde::Serialize;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{mpsc, oneshot};
 use tracing::Instrument;
 
 use crate::channel::{Barrier, Settling};
-use crate::event::SessionEvent;
+use crate::event::{Published, SessionEvent};
 use crate::hub::{Call, Hub};
 use crate::registry::{Request, SessionHandle};
 use crate::scripting::{self, Taps};
-use crate::session::{Command, INITIAL_AREA, Reply, State};
+use crate::session::{Command, INITIAL_AREA, Reply, State, Watched};
 use crate::window::{Contents, Input, Seen, clipboard_image_base, write_clipboard_image};
 
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -203,7 +205,68 @@ async fn handle(
             let size = Size::new(hello.cols, hello.rows);
             bare(link, context, client, session, window, size).await
         }
+        ClientMessage::Events { session } => events(link, context, session).await,
         _ => bail!("the first message after info is not a request"),
+    }
+}
+
+async fn events(
+    mut link: Link<impl AsyncRead + Unpin, impl AsyncWrite + Unpin>,
+    context: &Context,
+    name: SessionName,
+) -> Result<()> {
+    let Some(handle) = ask(context, |reply| Request::Find { name, reply }).await? else {
+        return link.send(&ServerMessage::NoSuchSession).await;
+    };
+    let (reply, answer) = oneshot::channel();
+    handle.command(Command::Watch {
+        hub: Arc::clone(&context.hub),
+        reply,
+    });
+    let Ok(Watched {
+        mut events,
+        windows,
+    }) = answer.await
+    else {
+        return link.send(&ServerMessage::NoSuchSession).await;
+    };
+    link.send(&ServerMessage::Watching {
+        session: handle.name.clone(),
+        windows,
+    })
+    .await?;
+    loop {
+        tokio::select! {
+            received = events.recv() => {
+                let streamed = match received {
+                    Ok(Published { session, event }) if session == handle.name => match event {
+                        SessionEvent::Created | SessionEvent::AgentState { .. } => continue,
+                        SessionEvent::Ended => {
+                            return link.send(&ServerMessage::Streamed(StreamEvent::Ended)).await;
+                        }
+                        SessionEvent::Layout(event) => StreamEvent::Layout(event),
+                        SessionEvent::WindowExited { window, code, signal } => {
+                            StreamEvent::WindowExited { window, code, signal }
+                        }
+                        SessionEvent::ClientAttached { client } => StreamEvent::ClientAttached { client },
+                        SessionEvent::ClientDetached { client } => StreamEvent::ClientDetached { client },
+                        SessionEvent::WindowState { window, key, value, previous } => {
+                            StreamEvent::WindowState { window, key, value, previous }
+                        }
+                    },
+                    Ok(_) => continue,
+                    Err(RecvError::Lagged(missed)) => StreamEvent::Missed(missed),
+                    Err(RecvError::Closed) => return Ok(()),
+                };
+                link.send(&ServerMessage::Streamed(streamed)).await?;
+            }
+            filled = link.reader.fill() => {
+                if !filled.context("cannot read from the client")? {
+                    return Ok(());
+                }
+                bail!("a client sent a message after an events request");
+            }
+        }
     }
 }
 
@@ -545,7 +608,8 @@ fn dispatch(
             | ClientMessage::ListSessions
             | ClientMessage::KillSession { .. }
             | ClientMessage::Control { .. }
-            | ClientMessage::BareAttach { .. } => bail!("a request after the client attached"),
+            | ClientMessage::BareAttach { .. }
+            | ClientMessage::Events { .. } => bail!("a request after the client attached"),
         }
     }
     Ok(false)

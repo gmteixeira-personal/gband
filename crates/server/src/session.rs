@@ -10,15 +10,16 @@ use gband_core::geometry::{CellSize, Size, boxes, tiles};
 use gband_core::layout::{
     BandId, Layout, LayoutOptions, Program, Proportion, SessionAction, WindowContent, WindowId,
 };
-use gband_protocol::{ServerMessage, SessionName, Value};
+use gband_protocol::{ServerMessage, SessionName, Value, WatchedWindow};
 use portable_pty::{ChildKiller, ExitStatus};
 use rustix::process::{Pid, Signal};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tracing::Instrument;
 
 use crate::agent::AgentChange;
-use crate::event::{Bus, SessionEvent};
+use crate::event::{Bus, Published, SessionEvent};
+use crate::hub::Hub;
 use crate::scripting::{Taps, signal_number};
 use crate::window::{self, SpawnRequest, Window, WindowEntry, WindowExit};
 
@@ -78,9 +79,18 @@ pub enum Command {
         client: u64,
         size: Size,
     },
+    Watch {
+        hub: Arc<Hub>,
+        reply: oneshot::Sender<Watched>,
+    },
     CloseAll,
     Barrier(oneshot::Sender<()>),
     CellSize,
+}
+
+pub struct Watched {
+    pub events: broadcast::Receiver<Published>,
+    pub windows: Vec<WatchedWindow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,12 +383,45 @@ impl Session {
                     self.unsettle();
                 }
             }
+            Command::Watch { hub, reply } => {
+                let _ = reply.send(self.watch(&hub));
+            }
             Command::CloseAll => self.terminate(),
             Command::Barrier(reached) => {
                 let _ = reached.send(());
             }
             Command::CellSize => self.unsettle(),
         }
+    }
+
+    fn watch(&self, hub: &Hub) -> Watched {
+        let (events, mut states) = hub.watch(&self.config.events);
+        let windows = self
+            .layout
+            .bands()
+            .iter()
+            .flat_map(|band| {
+                let tiled = band
+                    .columns
+                    .iter()
+                    .flat_map(|column| column.windows.iter().map(|&window| (window, false)));
+                let floating = band.floating.iter().map(|floating| (floating.window, true));
+                tiled
+                    .chain(floating)
+                    .map(move |(window, floating)| (band.id, window, floating))
+            })
+            .map(|(band, window, floating)| WatchedWindow {
+                window,
+                band,
+                floating,
+                state: states
+                    .remove(&window)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            })
+            .collect();
+        Watched { events, windows }
     }
 
     fn rename(&self, window: WindowId, name: Option<String>) {

@@ -25,6 +25,12 @@ pub enum SessionEvent {
         window: WindowId,
         value: Option<Value>,
     },
+    WindowState {
+        window: WindowId,
+        key: String,
+        value: Option<Value>,
+        previous: Option<Value>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +55,14 @@ impl Bus {
             session: self.session.clone(),
             event,
         });
+    }
+
+    pub fn session(&self) -> &SessionName {
+        &self.session
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Published> {
+        self.sender.subscribe()
     }
 
     pub fn layout(&self, events: impl IntoIterator<Item = LayoutEvent>) {

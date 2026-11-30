@@ -632,6 +632,8 @@ impl TestClient {
             | ServerMessage::NoSuchSession
             | ServerMessage::Bare(_)
             | ServerMessage::NoSuchWindow { .. }
+            | ServerMessage::Watching { .. }
+            | ServerMessage::Streamed(_)
             | ServerMessage::ControlResults(_) => panic!("unexpected {message:?} after attaching"),
         }
     }
