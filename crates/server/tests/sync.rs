@@ -1,6 +1,6 @@
 use gband_core::input::{Key, KeyCode};
-use gband_core::layout::{SessionAction, TargetPlace};
-use gband_protocol::{ClientMessage, Hello, HelloReply, PROTOCOL_VERSION};
+use gband_core::layout::{SessionAction, TargetPlace, WindowContent, WindowId};
+use gband_protocol::{ClientMessage, Hello, HelloReply, PROTOCOL_VERSION, ServerMessage};
 use gband_test_support::*;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -66,22 +66,7 @@ async fn mismatched_version_is_rejected_and_server_keeps_serving() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn version_sixteen_client_is_rejected_by_version_eighteen() {
-    let server = TestServer::start("version-sixteen", &["/bin/sh"]).await;
-    let mut peer = Peer::connect(&server.socket()).await;
-    peer.send(&Hello {
-        version: 16,
-        cols: 80,
-        rows: 24,
-    })
-    .await;
-    let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 18 });
-    assert!(peer.closes().await);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn version_seventeen_client_is_rejected_by_version_eighteen() {
+async fn version_seventeen_client_is_rejected_by_version_nineteen() {
     let server = TestServer::start("version-seventeen", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
     peer.send(&Hello {
@@ -91,8 +76,153 @@ async fn version_seventeen_client_is_rejected_by_version_eighteen() {
     })
     .await;
     let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 18 });
+    assert_eq!(reply, HelloReply::Rejected { version: 19 });
     assert!(peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_eighteen_client_is_rejected_by_version_nineteen() {
+    let server = TestServer::start("version-eighteen", &["/bin/sh"]).await;
+    let mut peer = Peer::connect(&server.socket()).await;
+    peer.send(&Hello {
+        version: 18,
+        cols: 80,
+        rows: 24,
+    })
+    .await;
+    let reply: HelloReply = peer.recv().await.unwrap();
+    assert_eq!(reply, HelloReply::Rejected { version: 19 });
+    assert!(peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_attach_request() {
+    let server = TestServer::start("bare-request", &["/bin/sh"]).await;
+    let mut client = server
+        .attach_to("work", std::path::Path::new("/"), 80, 24)
+        .await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    let (mut peer, answer) = server.bare_answer("work", Some(second), 100, 30).await;
+    assert_eq!(answer, ServerMessage::Bare(second));
+    let next: ServerMessage = peer.recv().await.unwrap();
+    let ServerMessage::Snapshot {
+        window,
+        cols,
+        rows,
+        contents,
+    } = next
+    else {
+        panic!("expected a snapshot, got {next:?}");
+    };
+    assert_eq!(window, second);
+    let mut grid = Grid::new(gband_core::geometry::Size::new(cols, rows));
+    grid.process(&contents);
+    let mut bare = BareClient {
+        peer,
+        window: second,
+        grid: Some(grid),
+        exited: false,
+    };
+    client.type_line_to(first, "echo one").await;
+    client.wait_for_window_text(first, "one").await;
+    bare.type_line("echo two").await;
+    bare.wait_for_text("two").await;
+    bare.send(&ClientMessage::Detach).await;
+    assert!(bare.peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_shows_the_chosen_client_focus() {
+    let server = TestServer::start("bare-focused", &["/bin/sh"]).await;
+    let mut client = server.attach(80, 24).await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    client.send(&ClientMessage::Focused(Some(second))).await;
+    client.pump(std::time::Duration::from_millis(200)).await;
+    let bare = server.bare("default", None, 80, 24).await;
+    assert_eq!(bare.window, second);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_without_a_client_shows_the_first_column_top() {
+    let server = TestServer::start("bare-first", &["/bin/sh"]).await;
+    let mut client = server.attach(80, 24).await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    client.send(&ClientMessage::Focused(Some(second))).await;
+    client.send(&ClientMessage::Detach).await;
+    client.drain_to_end().await;
+    let bare = server.bare("default", None, 80, 24).await;
+    assert_eq!(bare.window, first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_attach_for_an_absent_session() {
+    let server = TestServer::start("bare-absent", &["/bin/sh"]).await;
+    let (mut peer, answer) = server.bare_answer("absent", None, 80, 24).await;
+    assert_eq!(answer, ServerMessage::NoSuchSession);
+    assert!(peer.closes().await);
+    assert_eq!(server.listed().await, [("default".to_owned(), 1, 0)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_attach_for_an_absent_window() {
+    let server = TestServer::start("bare-no-window", &["/bin/sh"]).await;
+    let (mut peer, answer) = server
+        .bare_answer("default", Some(WindowId(9)), 80, 24)
+        .await;
+    assert_eq!(
+        answer,
+        ServerMessage::NoSuchWindow {
+            window: WindowId(9),
+            drawn: false
+        }
+    );
+    assert!(peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_attach_for_a_drawn_window() {
+    let server = TestServer::start("bare-drawn", &["/bin/sh"]).await;
+    let mut client = server.attach(80, 24).await;
+    let band = client.layout.bands()[0].id;
+    client
+        .act(SessionAction::OpenWindow {
+            band,
+            after: Some(client.first()),
+            width: None,
+            floating: false,
+            focus: false,
+            content: WindowContent::Plugin { request: 1 },
+        })
+        .await;
+    client.wait_until(|client| !client.opened.is_empty()).await;
+    let drawn = client.opened[0].1.expect("a drawn window opened");
+    let (mut peer, answer) = server.bare_answer("default", Some(drawn), 80, 24).await;
+    assert_eq!(
+        answer,
+        ServerMessage::NoSuchWindow {
+            window: drawn,
+            drawn: true
+        }
+    );
+    assert!(peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_receives_exited_when_its_window_leaves() {
+    let server = TestServer::start("bare-exited", &["/bin/sh"]).await;
+    let mut client = server.attach(80, 24).await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    let mut bare = server.bare("default", Some(second), 80, 24).await;
+    client.type_line_to(second, "exit").await;
+    bare.wait_until(|bare| bare.exited).await;
+    assert!(bare.peer.closes().await);
+    client
+        .wait_until(|client| client.windows() == [first])
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

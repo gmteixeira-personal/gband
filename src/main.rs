@@ -16,8 +16,12 @@ use gband::completions::{self, Shell};
 use gband::executable;
 use gband::logging::{self, Role};
 use gband::paths::{self, ServerName};
-use gband_client::{ClientConfig, Configuration, Outcome, SshTransport, Transport, UnixTransport};
+use gband_client::{
+    Bare, ClientConfig, Configuration, Inside, Outcome, Report, SshTransport, Transport,
+    UnixTransport,
+};
 use gband_core::geometry::Size;
+use gband_core::layout::WindowId;
 use gband_lua::{Config, ConfigError, LoadOptions, Locations, Side};
 use gband_protocol::test;
 use gband_protocol::{Operation, SessionName, Target, Value};
@@ -132,7 +136,7 @@ enum Command {
     #[command(
         about = "Attach a client to a session, starting a server if needed; runs when no command is given"
     )]
-    Attach,
+    Attach(AttachArgs),
     #[command(about = "List the sessions of the running server")]
     ListSessions,
     #[command(about = "End a session and its windows")]
@@ -163,7 +167,26 @@ enum Command {
     Relay {
         #[arg(long, value_name = "COLSxROWS", value_parser = parse_area)]
         size: Option<Size>,
+        #[arg(long = "no-start")]
+        no_start: bool,
     },
+}
+
+#[derive(Args, Default)]
+struct AttachArgs {
+    #[arg(
+        long,
+        help = "Show one window over the whole terminal and pass it every key; start no server"
+    )]
+    bare: bool,
+    #[arg(
+        long,
+        value_name = "N",
+        requires = "bare",
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Show the window numbered N [default: the focused window]"
+    )]
+    window: Option<u32>,
 }
 
 #[derive(Args)]
@@ -270,7 +293,7 @@ impl Command {
     fn role(&self) -> Option<Role> {
         match self {
             Command::Server { .. } => Some(Role::Server),
-            Command::Attach
+            Command::Attach(_)
             | Command::ListSessions
             | Command::KillSession
             | Command::KillServer
@@ -290,7 +313,7 @@ impl Command {
             Command::ListSessions => Some("list-sessions"),
             Command::KillServer => Some("kill-server"),
             Command::Server { .. }
-            | Command::Attach
+            | Command::Attach(_)
             | Command::KillSession
             | Command::Reload(_)
             | Command::Errors(_)
@@ -309,7 +332,7 @@ impl Command {
             Command::InstallCompletions { .. } => Some("install-completions"),
             Command::Test(_) => Some("test"),
             Command::Server { .. }
-            | Command::Attach
+            | Command::Attach(_)
             | Command::ListSessions
             | Command::KillSession
             | Command::KillServer
@@ -328,7 +351,7 @@ impl Command {
             Command::Test(_) => Some("test"),
             Command::Completions { .. } => Some("completions"),
             Command::InstallCompletions { .. } => Some("install-completions"),
-            Command::Attach
+            Command::Attach(_)
             | Command::ListSessions
             | Command::KillSession
             | Command::KillServer
@@ -355,7 +378,9 @@ fn main() -> ExitCode {
     let arguments: Vec<OsString> = std::env::args_os().collect();
     let matches = Cli::command().get_matches_from(&arguments);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-    let command = cli.command.unwrap_or(Command::Attach);
+    let command = cli
+        .command
+        .unwrap_or_else(|| Command::Attach(AttachArgs::default()));
     if cli.remote_gband.is_some() && cli.remote.is_none() {
         Cli::command()
             .error(
@@ -441,7 +466,9 @@ fn main() -> ExitCode {
             gband: cli.remote_gband,
         };
         return finish(match command {
-            Command::Attach => attach_remote(host, cli.session.unwrap_or_default(), &cli.selection),
+            Command::Attach(args) => {
+                attach_remote(host, cli.session.unwrap_or_default(), &cli.selection, &args)
+            }
             command => remote::forwarded(&arguments, &Cli::command())
                 .and_then(|forwarded| host.run(&forwarded, command.reads_stdin())),
         });
@@ -482,7 +509,7 @@ fn local(
 ) -> Result<ExitCode> {
     match command {
         Command::Server { size } => server(socket, session, size, runtime_dir),
-        Command::Attach => attach(socket, session, selection),
+        Command::Attach(args) => attach(socket, session, selection, &args),
         Command::ListSessions => list_sessions(socket, selection),
         Command::KillSession => kill_session(socket, session, selection),
         Command::KillServer => kill_server(&socket),
@@ -500,7 +527,7 @@ fn local(
         }
         Command::Eval(args) => eval(Remote::new(socket, session, selection), args),
         Command::Cmd(args) => cmd(Remote::new(socket, session, selection), args),
-        Command::Relay { size } => relay(socket, session, size),
+        Command::Relay { size, no_start } => relay(socket, session, size, no_start),
         Command::Completions { .. } | Command::InstallCompletions { .. } | Command::Test(_) => {
             unreachable!("standalone subcommands return before logging starts")
         }
@@ -697,8 +724,23 @@ fn client(
     Ok((config, transport))
 }
 
-fn attach(socket: PathBuf, session: SessionName, selection: &Selection) -> Result<ExitCode> {
-    if std::env::var_os("GBAND").is_some_and(|window| Path::new(&window) == socket) {
+fn attach(
+    socket: PathBuf,
+    session: SessionName,
+    selection: &Selection,
+    args: &AttachArgs,
+) -> Result<ExitCode> {
+    let inside = std::env::var_os("GBAND").is_some_and(|window| Path::new(&window) == socket);
+    if args.bare {
+        require_terminal()?;
+        let (config, transport) = client(socket, session, selection, false)?;
+        let bare = Bare {
+            window: args.window.map(WindowId),
+            inside: inside.then(inside_window).flatten(),
+        };
+        return run_bare(config, transport, bare);
+    }
+    if inside {
         bail!(
             "already inside a gband window of the server on {}; attaching here would feed the \
              session into itself",
@@ -710,7 +752,19 @@ fn attach(socket: PathBuf, session: SessionName, selection: &Selection) -> Resul
     run_client(config, transport)
 }
 
-fn attach_remote(host: Host, session: SessionName, selection: &Selection) -> Result<ExitCode> {
+fn inside_window() -> Option<Inside> {
+    Some(Inside {
+        session: window_session()?,
+        window: WindowId(std::env::var("GBAND_WINDOW").ok()?.parse().ok()?),
+    })
+}
+
+fn attach_remote(
+    host: Host,
+    session: SessionName,
+    selection: &Selection,
+    args: &AttachArgs,
+) -> Result<ExitCode> {
     require_terminal()?;
     let config = ClientConfig {
         session: session.clone(),
@@ -721,11 +775,20 @@ fn attach_remote(host: Host, session: SessionName, selection: &Selection) -> Res
     let words = selection.words();
     let gband = host.gband().to_owned();
     let destination = host.destination.to_string();
+    let bare = args.bare;
+    let relayed = session.clone();
     let transport = SshTransport::new(
         destination.into(),
         gband,
-        Box::new(move |size| host.relay_command(&words, &session, size)),
+        Box::new(move |size| host.relay_command(&words, &relayed, size, bare)),
     );
+    if bare {
+        let bare = Bare {
+            window: args.window.map(WindowId),
+            inside: None,
+        };
+        return run_bare(config, transport, bare);
+    }
     run_client(config, transport)
 }
 
@@ -761,6 +824,16 @@ fn run_client(config: ClientConfig, transport: impl Transport) -> Result<ExitCod
         channel,
     };
     let report = gband_client::run(config, transport, configuration)?;
+    Ok(print_report(report, &kill_command))
+}
+
+fn run_bare(config: ClientConfig, transport: impl Transport, bare: Bare) -> Result<ExitCode> {
+    let kill_command = config.kill_command.clone();
+    let report = gband_client::run_bare(config, transport, bare)?;
+    Ok(print_report(report, &kill_command))
+}
+
+fn print_report(report: Report, kill_command: &str) -> ExitCode {
     let (line, status) = match report.outcome {
         Outcome::Detached => ("[detached]", ExitCode::SUCCESS),
         Outcome::Exited => ("[exited]", ExitCode::SUCCESS),
@@ -773,15 +846,20 @@ fn run_client(config: ClientConfig, transport: impl Transport) -> Result<ExitCod
              attach again"
         );
     }
-    Ok(status)
+    status
 }
 
-fn relay(socket: PathBuf, session: SessionName, size: Option<Size>) -> Result<ExitCode> {
+fn relay(
+    socket: PathBuf,
+    session: SessionName,
+    size: Option<Size>,
+    no_start: bool,
+) -> Result<ExitCode> {
     let transport = UnixTransport {
         socket,
         executable_path: std::env::current_exe().context("cannot locate the gband executable")?,
         session,
-        start_server: true,
+        start_server: !no_start,
         log_dir: logging::log_directory()?,
     };
     gband_client::run_relay(transport, size.unwrap_or(INITIAL_AREA))?;

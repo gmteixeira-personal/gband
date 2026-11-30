@@ -426,3 +426,84 @@ async fn step_named_by_a_client_reaches_every_client() {
         .wait_until(|client| width(client) == Proportion::new(3, 4))
         .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_sizes_its_window() {
+    let winches = Winches::new("winch-bare");
+    let server = winches.server().await;
+    let mut client = server.attach(80, 24).await;
+    let window = client.first();
+    ready(&mut client, window).await;
+    client.show_all().await;
+    winches
+        .settled(&mut client, window, Size::new(38, 22))
+        .await;
+    let _bare = server.bare("default", Some(window), 120, 40).await;
+    assert_eq!(
+        winches
+            .settled(&mut client, window, Size::new(120, 40))
+            .await,
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn latest_bare_client_wins() {
+    let winches = Winches::new("winch-bare-latest");
+    let server = winches.server().await;
+    let mut client = server.attach(80, 24).await;
+    let window = client.first();
+    ready(&mut client, window).await;
+    let _first = server.bare("default", Some(window), 120, 40).await;
+    winches
+        .settled(&mut client, window, Size::new(120, 40))
+        .await;
+    let _second = server.bare("default", Some(window), 100, 30).await;
+    winches
+        .settled(&mut client, window, Size::new(100, 30))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn offscreen_window_shown_by_a_bare_client() {
+    let winches = Winches::new("winch-bare-offscreen");
+    let (server, mut client, [a, b, c]) = three_columns(&winches).await;
+    client.show(&[a, b]).await;
+    let _bare = server.bare("default", Some(c), 90, 25).await;
+    winches.settled(&mut client, c, Size::new(90, 25)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_keeps_the_area() {
+    let winches = Winches::new("winch-bare-area");
+    let server = winches.server().await;
+    let mut client = server.attach(80, 24).await;
+    let window = client.first();
+    ready(&mut client, window).await;
+    client.show_all().await;
+    let mut bare = server.bare("default", Some(window), 120, 40).await;
+    bare.resize(100, 30).await;
+    winches
+        .settled(&mut client, window, Size::new(100, 30))
+        .await;
+    assert_eq!(client.area, Size::new(80, 24));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tile_size_after_the_bare_client_leaves() {
+    let winches = Winches::new("winch-bare-leaves");
+    let server = winches.server().await;
+    let mut client = server.attach(80, 24).await;
+    let window = client.first();
+    ready(&mut client, window).await;
+    client.show_all().await;
+    let mut bare = server.bare("default", Some(window), 120, 40).await;
+    winches
+        .settled(&mut client, window, Size::new(120, 40))
+        .await;
+    bare.send(&ClientMessage::Detach).await;
+    assert!(bare.peer.closes().await);
+    winches
+        .settled(&mut client, window, Size::new(38, 22))
+        .await;
+}

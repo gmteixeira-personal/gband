@@ -55,6 +55,10 @@ pub enum Request {
         name: SessionName,
         reply: oneshot::Sender<Option<Arc<SessionHandle>>>,
     },
+    Find {
+        name: SessionName,
+        reply: oneshot::Sender<Option<Arc<SessionHandle>>>,
+    },
     Ended {
         name: SessionName,
         id: u64,
@@ -211,6 +215,9 @@ impl Registry {
                     handle.command(Command::CloseAll);
                 }
                 let _ = reply.send(handle);
+            }
+            Request::Find { name, reply } => {
+                let _ = reply.send(self.live(&name).map(Arc::clone));
             }
             Request::Ended { name, id } => {
                 if let Some(handle) = self.sessions.get(&name).filter(|handle| handle.id == id) {

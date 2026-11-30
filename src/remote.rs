@@ -51,6 +51,7 @@ impl Host {
         selection: &[OsString],
         session: &SessionName,
         size: Size,
+        bare: bool,
     ) -> Vec<OsString> {
         let relay = [
             OsString::from("relay"),
@@ -59,7 +60,8 @@ impl Host {
             "--size".into(),
             format!("{}x{}", size.cols, size.rows).into(),
         ];
-        self.command(selection.iter().cloned().chain(relay))
+        let no_start = bare.then(|| OsString::from("--no-start"));
+        self.command(selection.iter().cloned().chain(relay).chain(no_start))
     }
 
     fn command(&self, arguments: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
@@ -348,10 +350,24 @@ mod tests {
             &["-S".into(), "feature".into()],
             &"work".parse().unwrap(),
             Size::new(79, 24),
+            false,
         );
         assert_eq!(
             command.join(OsStr::new(" ")),
             "~/.cargo/bin/gband '-S' 'feature' 'relay' '-s' 'work' '--size' '79x24'"
+        );
+    }
+
+    #[test]
+    fn relay_command_of_a_bare_client_starts_no_server() {
+        let host = Host {
+            destination: "u@h".parse().unwrap(),
+            gband: None,
+        };
+        let command = host.relay_command(&[], &SessionName::default(), Size::new(80, 24), true);
+        assert_eq!(
+            command.join(OsStr::new(" ")),
+            "gband 'relay' '-s' 'default' '--size' '80x24' '--no-start'"
         );
     }
 }

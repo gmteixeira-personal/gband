@@ -241,3 +241,20 @@ async fn attach_after_a_session_ended_creates_it_again() {
         [entry("default", 1, 0), entry("work", 1, 1)]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_attach_to_an_absent_session_creates_none() {
+    let server = TestServer::start("bare-find", &["/bin/sh"]).await;
+    let (mut peer, answer) = server.bare_answer("absent", None, 80, 24).await;
+    assert_eq!(answer, ServerMessage::NoSuchSession);
+    assert!(peer.closes().await);
+    assert_eq!(server.listed().await, [entry("default", 1, 0)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_is_not_counted() {
+    let server = TestServer::start("bare-count", &["/bin/sh"]).await;
+    let _client = server.attach(80, 24).await;
+    let _bare = server.bare("default", None, 80, 24).await;
+    assert_eq!(server.listed().await, [entry("default", 1, 1)]);
+}

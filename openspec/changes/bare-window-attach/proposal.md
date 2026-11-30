@@ -64,6 +64,7 @@ An external web board shows one card per Claude Code window, and a browser termi
 - crates/server/tests/sync.rs
 - crates/server/tests/control.rs
 - crates/server/tests/agent.rs
+- crates/test-support/src/lib.rs
 - tests/bare.rs
 - tests/remote.rs
 - tests/subcommands.rs
