@@ -63,10 +63,15 @@ None.
 - crates/lua/src/runtime.rs
 - crates/lua/src/runtime/meta/gband.lua
 - crates/lua/tests/config.rs
+- crates/lua/tests/control.rs
+- crates/lua/tests/events.rs
+- crates/lua/tests/plugin_windows.rs
 - crates/lua/tests/server.rs
+- crates/lua/tests/settings.rs
 - crates/lua/tests/plugins.rs
 - crates/client/src/lib.rs
 - crates/client/tests/actions.rs
+- crates/server/src/channel.rs
 - crates/server/src/connection.rs
 - crates/server/src/hub.rs
 - crates/server/src/lib.rs
@@ -77,4 +82,6 @@ None.
 - crates/server/tests/control.rs
 - crates/server/tests/programs.rs
 - crates/server/tests/scripting.rs
+- crates/server/tests/sync.rs
+- crates/server/tests/windows.rs
 - tests/control.rs
