@@ -57,10 +57,12 @@ None.
 - crates/server/src/session.rs
 - crates/server/src/connection.rs
 - crates/server/src/scripting.rs
+- crates/server/src/registry.rs
 - crates/server/tests/events.rs
 - crates/server/tests/sync.rs
 - crates/client/src/requests.rs
 - crates/client/src/lib.rs
+- crates/test-support/src/lib.rs
 - src/control.rs
 - src/main.rs
 - tests/events.rs
