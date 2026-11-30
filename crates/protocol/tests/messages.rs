@@ -1,19 +1,20 @@
 use std::fmt::Debug;
 use std::path::PathBuf;
 
+use gband_core::event::LayoutEvent;
 use gband_core::geometry::{CellSize, Size};
 use gband_core::input::{
     Key, KeyCode, Modifiers, MouseButton, MouseEvent, MouseKind, WheelDirection,
 };
 use gband_core::layout::{
-    Direction, FloatingWindow, Layout, LayoutOptions, Program, Proportion, SessionAction, Step,
-    TargetPlace, Vertical, Weight, WindowContent, WindowHeight, WindowId,
+    BandId, Direction, FloatingWindow, Layout, LayoutOptions, Program, Proportion, SessionAction,
+    Step, TargetPlace, Vertical, Weight, WindowContent, WindowHeight, WindowId,
 };
 use gband_protocol::test::{FromProcess, Role, ToProcess};
 use gband_protocol::{
     Answer, ClientMessage, Decoder, Entry, ExecutableId, Hello, HelloReply, Key as ValueKey,
     Operation, PROTOCOL_VERSION, Process, Requirement, ServerMessage, SessionName, SessionSummary,
-    Target, Value, encode, leading_version,
+    StreamEvent, Target, Value, WatchedWindow, encode, leading_version,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -32,8 +33,8 @@ fn session(name: &str) -> SessionName {
 }
 
 #[test]
-fn protocol_version_is_nineteen() {
-    assert_eq!(PROTOCOL_VERSION, 19);
+fn protocol_version_is_twenty() {
+    assert_eq!(PROTOCOL_VERSION, 20);
 }
 
 #[test]
@@ -831,22 +832,22 @@ fn focus_round_trip() {
 }
 
 #[test]
-fn version_eighteen_client_meets_a_version_nineteen_server() {
+fn version_nineteen_client_meets_a_version_twenty_server() {
     let hello = encode(&Hello {
-        version: 18,
+        version: 19,
         cols: 80,
         rows: 24,
     })
     .unwrap();
     let version = leading_version(&hello[4..]).unwrap();
-    assert_eq!(version, 18);
+    assert_eq!(version, 19);
     assert_ne!(version, PROTOCOL_VERSION);
     assert_eq!(
         encode(&HelloReply::Rejected {
             version: PROTOCOL_VERSION
         })
         .unwrap(),
-        [0, 0, 0, 2, 0x01, 0x13]
+        [0, 0, 0, 2, 0x01, 0x14]
     );
 }
 
@@ -873,4 +874,66 @@ fn bare_attach_round_trip() {
         session: session("work"),
         window: None,
     });
+}
+
+#[test]
+fn events_request_round_trip() {
+    round_trip(ClientMessage::Events {
+        session: session("work"),
+    });
+}
+
+#[test]
+fn watching_round_trip() {
+    round_trip(ServerMessage::Watching {
+        session: session("work"),
+        windows: vec![
+            WatchedWindow {
+                window: WindowId(1),
+                band: BandId(1),
+                floating: false,
+                state: Vec::new(),
+            },
+            WatchedWindow {
+                window: WindowId(3),
+                band: BandId(2),
+                floating: true,
+                state: vec![("note".to_owned(), Value::string("x"))],
+            },
+        ],
+    });
+}
+
+#[test]
+fn stream_round_trip() {
+    let agent = Value::Table(vec![
+        (ValueKey::string("agent"), Value::string("claude")),
+        (ValueKey::string("state"), Value::string("idle")),
+    ]);
+    round_trip(ServerMessage::Streamed(StreamEvent::WindowState {
+        window: WindowId(2),
+        key: "agent_state".to_owned(),
+        value: Some(agent),
+        previous: None,
+    }));
+    round_trip(ServerMessage::Streamed(StreamEvent::Layout(
+        LayoutEvent::ColumnMoved {
+            band: BandId(1),
+            from: 0,
+            to: 1,
+        },
+    )));
+    round_trip(ServerMessage::Streamed(StreamEvent::WindowExited {
+        window: WindowId(1),
+        code: Some(3),
+        signal: None,
+    }));
+    round_trip(ServerMessage::Streamed(StreamEvent::ClientAttached {
+        client: 4,
+    }));
+    round_trip(ServerMessage::Streamed(StreamEvent::ClientDetached {
+        client: 4,
+    }));
+    round_trip(ServerMessage::Streamed(StreamEvent::Missed(17)));
+    round_trip(ServerMessage::Streamed(StreamEvent::Ended));
 }

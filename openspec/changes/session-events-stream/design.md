@@ -53,7 +53,7 @@ Alternative: number every bus event and let the reader drop duplicates. Rejected
 - `ServerMessage::Watching { session, windows: Vec<WatchedWindow> }`, where `WatchedWindow { window, band, floating, state: Vec<(String, Value)> }`.
 - `ServerMessage::Streamed(StreamEvent)`, where `StreamEvent` is `Layout(LayoutEvent)`, `WindowExited { window, code, signal }`, `ClientAttached { client }`, `ClientDetached { client }`, `WindowState { window, key, value, previous }`, `Missed(u64)` or `Ended`.
 
-`LayoutEvent` is already `Serialize` in `gband_core`, so the stream reuses it, `ColumnTabsChanged` included. `PROTOCOL_VERSION` becomes 19.
+`LayoutEvent` is already `Serialize` in `gband_core`, so the stream reuses it, `ColumnTabsChanged` included. `PROTOCOL_VERSION` becomes 20.
 
 ### The stream loop in the connection
 
@@ -87,4 +87,4 @@ Each line is written to a locked standard output and flushed. A write that fails
 
 ## Migration Plan
 
-Clients and servers of version 18 reject version 19 at the handshake, as every earlier bump did. `gband kill-server` and a new server after upgrading the binary.
+Clients and servers of version 19 reject version 20 at the handshake, as every earlier bump did. `gband kill-server` and a new server after upgrading the binary.

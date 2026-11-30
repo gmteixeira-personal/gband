@@ -1,5 +1,7 @@
-use gband_protocol::{Answer, Entry, Key, Process, Value};
-use serde_json::{Map, Number, Value as Json};
+use gband_core::event::LayoutEvent;
+use gband_core::layout::{BandId, FloatingWindow, Proportion, WindowHeight, WindowId};
+use gband_protocol::{Answer, Entry, Key, Process, SessionName, StreamEvent, Value, WatchedWindow};
+use serde_json::{Map, Number, Value as Json, json};
 
 pub struct Report {
     pub stdout: Vec<u8>,
@@ -302,6 +304,185 @@ pub fn cmd(entries: &[Entry], missing: &str, json: bool) -> Report {
     Report::printed(stdout, true)
 }
 
+fn ratio(num: u32, den: u32) -> Json {
+    Number::from_f64(f64::from(num) / f64::from(den)).map_or(Json::Null, Json::Number)
+}
+
+fn width(width: Proportion) -> Json {
+    ratio(width.num, width.den)
+}
+
+fn optional(value: Option<&Value>) -> Json {
+    value.map_or(Json::Null, to_json)
+}
+
+fn height(height: &WindowHeight) -> Json {
+    match height {
+        WindowHeight::Fixed(rows) => json!({ "rows": rows }),
+        WindowHeight::Auto(weight) => json!({ "weight": ratio(weight.num(), weight.den()) }),
+    }
+}
+
+fn floating_line(name: &str, window: WindowId, band: BandId, record: &FloatingWindow) -> Json {
+    json!({
+        "event": name,
+        "window": window.0,
+        "band": band.0,
+        "col": record.col,
+        "row": record.row,
+        "width": width(record.width),
+        "full_width": record.full_width,
+        "rows": record.rows,
+    })
+}
+
+pub fn snapshot_line(session: &SessionName, windows: &[WatchedWindow]) -> Json {
+    let windows: Vec<Json> = windows
+        .iter()
+        .map(|watched| {
+            let state: Map<String, Json> = watched
+                .state
+                .iter()
+                .map(|(key, value)| (key.clone(), to_json(value)))
+                .collect();
+            json!({
+                "window": watched.window.0,
+                "band": watched.band.0,
+                "floating": watched.floating,
+                "state": state,
+            })
+        })
+        .collect();
+    json!({ "event": "Snapshot", "session": session.as_str(), "windows": windows })
+}
+
+pub fn event_line(event: &StreamEvent) -> Json {
+    match event {
+        StreamEvent::Layout(event) => layout_line(event),
+        StreamEvent::WindowExited {
+            window,
+            code,
+            signal,
+        } => json!({
+            "event": "WindowExited",
+            "window": window.0,
+            "code": code,
+            "signal": signal,
+        }),
+        StreamEvent::ClientAttached { client } => {
+            json!({ "event": "ClientAttached", "client": client })
+        }
+        StreamEvent::ClientDetached { client } => {
+            json!({ "event": "ClientDetached", "client": client })
+        }
+        StreamEvent::WindowState {
+            window,
+            key,
+            value,
+            previous,
+        } => json!({
+            "event": "WindowStateChanged",
+            "window": window.0,
+            "key": key,
+            "value": optional(value.as_ref()),
+            "previous": optional(previous.as_ref()),
+        }),
+        StreamEvent::Missed(count) => json!({ "event": "EventsMissed", "count": count }),
+        StreamEvent::Ended => json!({ "event": "SessionEnded" }),
+    }
+}
+
+fn layout_line(event: &LayoutEvent) -> Json {
+    match event {
+        LayoutEvent::WindowOpened { window, band } => {
+            json!({ "event": "WindowOpened", "window": window.0, "band": band.0 })
+        }
+        LayoutEvent::WindowClosed { window, band } => {
+            json!({ "event": "WindowClosed", "window": window.0, "band": band.0 })
+        }
+        LayoutEvent::WindowMoved {
+            window,
+            band,
+            column,
+            row,
+        } => json!({
+            "event": "WindowMoved",
+            "window": window.0,
+            "band": band.0,
+            "column": column,
+            "row": row,
+        }),
+        LayoutEvent::ColumnWidthChanged {
+            band,
+            column,
+            width: proportion,
+            full_width,
+        } => json!({
+            "event": "ColumnWidthChanged",
+            "band": band.0,
+            "column": column,
+            "width": width(*proportion),
+            "full_width": full_width,
+        }),
+        LayoutEvent::WindowHeightsChanged {
+            band,
+            column,
+            heights,
+        } => json!({
+            "event": "WindowHeightsChanged",
+            "band": band.0,
+            "column": column,
+            "heights": heights.iter().map(height).collect::<Vec<Json>>(),
+        }),
+        LayoutEvent::ColumnTabsChanged {
+            band,
+            column,
+            tabbed,
+            tab_rows,
+        } => json!({
+            "event": "ColumnTabsChanged",
+            "band": band.0,
+            "column": column,
+            "tabbed": tabbed,
+            "tab_rows": tab_rows,
+        }),
+        LayoutEvent::ColumnMoved { band, from, to } => json!({
+            "event": "ColumnMoved",
+            "band": band.0,
+            "from": from,
+            "to": to,
+        }),
+        LayoutEvent::WindowFloated {
+            window,
+            band,
+            record,
+        } => floating_line("WindowFloated", *window, *band, record),
+        LayoutEvent::FloatingBoxChanged {
+            window,
+            band,
+            record,
+        } => floating_line("FloatingBoxChanged", *window, *band, record),
+        LayoutEvent::WindowTiled {
+            window,
+            band,
+            column,
+            width: proportion,
+            full_width,
+        } => json!({
+            "event": "WindowTiled",
+            "window": window.0,
+            "band": band.0,
+            "column": column,
+            "width": width(*proportion),
+            "full_width": full_width,
+        }),
+        LayoutEvent::BandAdded { band, index } => {
+            json!({ "event": "BandAdded", "band": band.0, "position": index })
+        }
+        LayoutEvent::BandRemoved { band } => json!({ "event": "BandRemoved", "band": band.0 }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,5 +751,284 @@ mod tests {
             false,
         );
         assert!(report.stderr.unwrap().contains("absent"));
+    }
+
+    fn record() -> FloatingWindow {
+        FloatingWindow {
+            window: WindowId(2),
+            col: 20,
+            row: 2,
+            width: Proportion::ONE_HALF,
+            full_width: false,
+            rows: 20,
+        }
+    }
+
+    #[test]
+    fn every_event_name() {
+        let band = BandId(1);
+        let window = WindowId(2);
+        let layout = |event| StreamEvent::Layout(event);
+        let events = [
+            (
+                layout(LayoutEvent::WindowOpened { window, band }),
+                "WindowOpened",
+            ),
+            (
+                layout(LayoutEvent::WindowClosed { window, band }),
+                "WindowClosed",
+            ),
+            (
+                layout(LayoutEvent::WindowMoved {
+                    window,
+                    band,
+                    column: 0,
+                    row: 1,
+                }),
+                "WindowMoved",
+            ),
+            (
+                layout(LayoutEvent::ColumnWidthChanged {
+                    band,
+                    column: 0,
+                    width: Proportion::ONE_HALF,
+                    full_width: false,
+                }),
+                "ColumnWidthChanged",
+            ),
+            (
+                layout(LayoutEvent::WindowHeightsChanged {
+                    band,
+                    column: 0,
+                    heights: Vec::new(),
+                }),
+                "WindowHeightsChanged",
+            ),
+            (
+                layout(LayoutEvent::ColumnTabsChanged {
+                    band,
+                    column: 0,
+                    tabbed: true,
+                    tab_rows: None,
+                }),
+                "ColumnTabsChanged",
+            ),
+            (
+                layout(LayoutEvent::ColumnMoved {
+                    band,
+                    from: 0,
+                    to: 1,
+                }),
+                "ColumnMoved",
+            ),
+            (
+                layout(LayoutEvent::WindowFloated {
+                    window,
+                    band,
+                    record: record(),
+                }),
+                "WindowFloated",
+            ),
+            (
+                layout(LayoutEvent::WindowTiled {
+                    window,
+                    band,
+                    column: 1,
+                    width: Proportion::ONE_HALF,
+                    full_width: false,
+                }),
+                "WindowTiled",
+            ),
+            (
+                layout(LayoutEvent::FloatingBoxChanged {
+                    window,
+                    band,
+                    record: record(),
+                }),
+                "FloatingBoxChanged",
+            ),
+            (
+                layout(LayoutEvent::BandAdded { band, index: 0 }),
+                "BandAdded",
+            ),
+            (layout(LayoutEvent::BandRemoved { band }), "BandRemoved"),
+            (
+                StreamEvent::WindowExited {
+                    window,
+                    code: Some(3),
+                    signal: None,
+                },
+                "WindowExited",
+            ),
+            (StreamEvent::ClientAttached { client: 1 }, "ClientAttached"),
+            (StreamEvent::ClientDetached { client: 1 }, "ClientDetached"),
+            (
+                StreamEvent::WindowState {
+                    window,
+                    key: "note".to_owned(),
+                    value: None,
+                    previous: None,
+                },
+                "WindowStateChanged",
+            ),
+            (StreamEvent::Missed(3), "EventsMissed"),
+            (StreamEvent::Ended, "SessionEnded"),
+        ];
+        for (event, name) in events {
+            assert_eq!(event_line(&event)["event"], name);
+        }
+    }
+
+    #[test]
+    fn event_fields() {
+        let band = BandId(1);
+        let window = WindowId(2);
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::WindowOpened {
+                window,
+                band
+            })),
+            json!({ "event": "WindowOpened", "window": 2, "band": 1 })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::ColumnMoved {
+                band,
+                from: 0,
+                to: 1
+            })),
+            json!({ "event": "ColumnMoved", "band": 1, "from": 0, "to": 1 })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::WindowFloated {
+                window,
+                band,
+                record: record()
+            })),
+            json!({
+                "event": "WindowFloated",
+                "window": 2,
+                "band": 1,
+                "col": 20,
+                "row": 2,
+                "width": 0.5,
+                "full_width": false,
+                "rows": 20,
+            })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::WindowHeightsChanged {
+                band,
+                column: 1,
+                heights: vec![WindowHeight::Fixed(14), WindowHeight::DEFAULT],
+            })),
+            json!({
+                "event": "WindowHeightsChanged",
+                "band": 1,
+                "column": 1,
+                "heights": [{ "rows": 14 }, { "weight": 1.0 }],
+            })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::BandAdded {
+                band: BandId(2),
+                index: 1
+            })),
+            json!({ "event": "BandAdded", "band": 2, "position": 1 })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Missed(7)),
+            json!({ "event": "EventsMissed", "count": 7 })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Ended).to_string(),
+            r#"{"event":"SessionEnded"}"#
+        );
+    }
+
+    #[test]
+    fn missing_values_are_null() {
+        assert_eq!(
+            event_line(&StreamEvent::WindowExited {
+                window: WindowId(1),
+                code: None,
+                signal: Some(9),
+            }),
+            json!({ "event": "WindowExited", "window": 1, "code": null, "signal": 9 })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::WindowState {
+                window: WindowId(1),
+                key: "note".to_owned(),
+                value: Some(Value::string("x")),
+                previous: None,
+            }),
+            json!({
+                "event": "WindowStateChanged",
+                "window": 1,
+                "key": "note",
+                "value": "x",
+                "previous": null,
+            })
+        );
+        assert_eq!(
+            event_line(&StreamEvent::Layout(LayoutEvent::ColumnTabsChanged {
+                band: BandId(1),
+                column: 0,
+                tabbed: false,
+                tab_rows: None,
+            }))["tab_rows"],
+            Json::Null
+        );
+    }
+
+    #[test]
+    fn width_as_a_number() {
+        let line = event_line(&StreamEvent::Layout(LayoutEvent::ColumnWidthChanged {
+            band: BandId(1),
+            column: 0,
+            width: Proportion::new(3, 5),
+            full_width: false,
+        }));
+        assert_eq!(line["width"], json!(0.6));
+        assert_eq!(line["full_width"], json!(false));
+        assert!(line.to_string().contains(r#""width":0.6"#));
+    }
+
+    #[test]
+    fn snapshot_with_state() {
+        let agent = Value::Table(vec![
+            (Key::string("agent"), Value::string("claude")),
+            (Key::string("state"), Value::string("idle")),
+        ]);
+        let windows = [
+            WatchedWindow {
+                window: WindowId(1),
+                band: BandId(1),
+                floating: false,
+                state: Vec::new(),
+            },
+            WatchedWindow {
+                window: WindowId(2),
+                band: BandId(1),
+                floating: true,
+                state: vec![("agent_state".to_owned(), agent)],
+            },
+        ];
+        assert_eq!(
+            snapshot_line(&"default".parse().unwrap(), &windows),
+            json!({
+                "event": "Snapshot",
+                "session": "default",
+                "windows": [
+                    { "window": 1, "band": 1, "floating": false, "state": {} },
+                    {
+                        "window": 2,
+                        "band": 1,
+                        "floating": true,
+                        "state": { "agent_state": { "agent": "claude", "state": "idle" } },
+                    },
+                ],
+            })
+        );
     }
 }

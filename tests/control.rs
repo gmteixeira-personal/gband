@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Output, Stdio};
 
@@ -215,6 +215,50 @@ fn from_a_window_and_the_window_session() {
     assert_eq!(reloaded.len(), 2, "{reloaded:?}");
     assert_eq!(reloaded[1]["client"].as_u64(), Some(other_number));
     assert_eq!(reloaded[1]["load"].as_u64(), Some(before + 1));
+}
+
+fn first_event(env: &TestEnv, args: &[&str]) -> Json {
+    let mut child = env
+        .command(GBAND, args)
+        .env_remove("GBAND_SESSION")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON: {line:?}"))
+}
+
+#[test]
+fn events_on_a_named_server() {
+    let env = TestEnv::new("control-events-named");
+    let _default = attached(&env);
+    let _feature = attach(&env, &["-S", "feature", "attach", "-s", "work"], 80);
+    let snapshot = first_event(&env, &["events", "-S", "feature", "-s", "work"]);
+    assert_eq!(snapshot["event"], "Snapshot");
+    assert_eq!(snapshot["session"], "work");
+}
+
+#[test]
+fn events_of_the_window_session() {
+    let env = TestEnv::new("control-events-window");
+    let _default = attached(&env);
+    let mut work = attach(&env, &["attach", "-s", "work"], 80);
+    let path = out_file(&env, "events.jsonl");
+    work.run(&format!("'{GBAND}' events > '{}' &", path.display()));
+    wait_until(
+        || fs::read_to_string(&path).is_ok_and(|text| text.contains('\n')),
+        "the snapshot in the file",
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    let snapshot: Json = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+    assert_eq!(snapshot["session"], "work");
 }
 
 fn load_of_named(env: &TestEnv, session: &str, client: u64) -> u64 {

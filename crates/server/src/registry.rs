@@ -39,6 +39,27 @@ impl SessionHandle {
     fn is_ending(&self) -> bool {
         *self.ended.borrow() || self.state.borrow().layout.is_empty()
     }
+
+    #[cfg(test)]
+    pub fn idle(events: Bus) -> Self {
+        let state = State {
+            layout: gband_core::layout::Layout::new(),
+            area: session::INITIAL_AREA,
+            windows: std::collections::HashMap::new(),
+        };
+        Self {
+            id: 0,
+            name: events.session().clone(),
+            commands: mpsc::unbounded_channel().0,
+            state: watch::channel(Arc::new(state)).1,
+            changed: watch::channel(0).1,
+            clipboards: Arc::default(),
+            graphics: Arc::default(),
+            ended: watch::channel(false).1,
+            clients: AtomicU32::new(0),
+            events,
+        }
+    }
 }
 
 pub enum Request {

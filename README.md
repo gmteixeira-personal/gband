@@ -110,6 +110,7 @@ Run `gband` again to attach to it.
 - `gband kill-session -s work` ends the session `work` and its windows.
 - `gband kill-server` stops the server and every session.
 - `gband reload`, `gband errors`, `gband eval` and `gband cmd` reload a running gband, read its errors, and run Lua and commands in it; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
+- `gband events` prints each event of the session as one JSON line, for a program that follows windows and agent states; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
 - `gband attach --bare [--window <n>]` shows one window over the whole terminal, with no sidebar, border or other window, and sends every key to it, the prefix key included. It shows window `n`, or without `--window` the window the client you typed in last focuses. The window takes the bare terminal's size while it shows, and other clients draw it clipped in its tile. The bare client prints `[exited]` when the window closes, and starts no server and creates no session. It works with `-r` too, so a browser terminal can show one window of a remote session.
 
 Keys typed in gband go to the focused window: this is interactive mode.
@@ -308,6 +309,21 @@ A client that does not answer within 5 seconds is reported as `no answer`.
 
 Run in a gband window, these subcommands reach that window's server, through `GBAND`, and its session, through `GBAND_SESSION`; elsewhere they use the `default` session of the default server, and `-s` and `-S` choose others.
 They exit with status 0 when everything worked, 1 when a load failed, an error is listed, a chunk or a command failed, a process did not answer, or no server or session was found, and 2 for an invalid invocation.
+
+`gband events` follows the session as it changes, so a program such as a web board of agent windows needs no polling.
+It prints one JSON object per line and flushes each line.
+The first line is a `Snapshot` of every window, its band, whether it floats and its window state; each later line is one event, in the order the session applied it:
+
+```sh
+$ gband events
+{"event":"Snapshot","session":"default","windows":[{"window":1,"band":1,"floating":false,"state":{}},{"window":2,"band":1,"floating":false,"state":{"agent_state":{"agent":"claude","state":"working"}}}]}
+{"event":"WindowStateChanged","window":2,"key":"agent_state","value":{"agent":"claude","state":"blocked"},"previous":{"agent":"claude","state":"working"}}
+```
+
+The events are the layout events, such as `WindowOpened`, `ColumnMoved` and `WindowFloated`, and `WindowExited`, `ClientAttached`, `ClientDetached`, `WindowStateChanged` and, last, `SessionEnded`.
+`gband events` attaches no client, takes `-s`, `-S` and `-r` as the other subcommands do, and follows the window's session when run in a gband window.
+It exits with status 0 when the session or the server ends and when its standard output closes, and with status 1 when no server or session is found.
+A reader that falls behind gets one `EventsMissed` line with the number of events it lost; restart `gband events` then for a fresh snapshot.
 
 ### Mouse
 

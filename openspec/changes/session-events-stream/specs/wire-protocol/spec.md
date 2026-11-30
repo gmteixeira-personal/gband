@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Handshake
-The first frame a client sends SHALL be a hello. The hello's payload SHALL begin with the client's protocol version, encoded the same way in every protocol version, followed by the client's terminal size. The first frame the server sends SHALL answer it. The server SHALL decode the leading version on its own, and compare it with its own version before it decodes anything that follows it. When the versions differ, the answer SHALL reject the client and carry the server's protocol version, whatever bytes follow the version, and the server SHALL then close the connection. When the versions are equal and the rest of the hello decodes, the answer SHALL accept the client and carry the server's protocol version. The leading version and the answer SHALL keep the same encoding in every later protocol version, so that two versions can always detect each other. The fields after the leading version MAY change in a later protocol version. The current protocol version SHALL be 19.
+The first frame a client sends SHALL be a hello. The hello's payload SHALL begin with the client's protocol version, encoded the same way in every protocol version, followed by the client's terminal size. The first frame the server sends SHALL answer it. The server SHALL decode the leading version on its own, and compare it with its own version before it decodes anything that follows it. When the versions differ, the answer SHALL reject the client and carry the server's protocol version, whatever bytes follow the version, and the server SHALL then close the connection. When the versions are equal and the rest of the hello decodes, the answer SHALL accept the client and carry the server's protocol version. The leading version and the answer SHALL keep the same encoding in every later protocol version, so that two versions can always detect each other. The fields after the leading version MAY change in a later protocol version. The current protocol version SHALL be 20.
 
 #### Scenario: Matching versions
 - **WHEN** a version 2 client sends its hello to a version 2 server
@@ -89,6 +89,10 @@ The first frame a client sends SHALL be a hello. The hello's payload SHALL begin
 - **WHEN** a client speaking protocol version 18 sends its hello to a server speaking version 19
 - **THEN** the server rejects it with version 19 and closes the connection
 
+#### Scenario: Version 19 client meets a version 20 server
+- **WHEN** a client speaking protocol version 19 sends its hello to a server speaking version 20
+- **THEN** the server rejects it with version 20 and closes the connection
+
 ### Requirement: Requests
 After the server's info, the first message a client sends SHALL be one request:
 
@@ -98,6 +102,7 @@ After the server's info, the first message a client sends SHALL be one request:
 | list sessions | nothing | one sessions message, then it closes the connection |
 | kill session | a session name | killed once the session has ended, or no such session, then it closes the connection |
 | control | a session name, a target, and one control operation | control results once every addressed process has answered or timed out, or no such session, then it closes the connection |
+| bare attach | a session name, and a window identifier or nothing | bare naming the window, then a snapshot of that window; or no such session or no such window, then it closes the connection |
 | events | a session name | a watching message, then one streamed message per session event of that session, as "Event stream messages" defines, or no such session, then it closes the connection |
 
 A sessions message SHALL hold, for each session, its name, the number of windows in its layout and the number of clients attached to it. The server SHALL close the connection, and record the reason in its log, when the first message after info is not a request, or when a request names an invalid session name. A control request's target SHALL be one of: the server; every client attached to the session; the server and every client attached to the session; one client attached to the session, named by its client number; or the client of the session that the remote-control capability's "Chosen client" defines. The server SHALL give each client that attaches a client number: a positive integer that no other client of that server has had while it runs. The control operations SHALL be:
@@ -109,7 +114,7 @@ A sessions message SHALL hold, for each session, its name, the number of windows
 | eval | a chunk of Lua source, and a list of plain data arguments | the chunk's return values as plain data values, or an error message |
 | command | a command's full name, and its arguments as a plain data value | the command's result as a plain data value, or an error message |
 
-The server SHALL answer a control request with one control results message that holds one entry for each addressed process: the server first when the target includes the server, then the clients in ascending client number. Each entry SHALL name the process, the server or a client by its client number, and hold its answer, or no answer when the process did not answer in time. A target with no client, the chosen client included, SHALL give an empty list of entries. The server SHALL forward an operation for a client to that client as a control message, and SHALL NOT forward it to a client of another session. After a list, kill, control or events request, the client SHALL send nothing more. After an attach request, the client SHALL send only the messages "Client messages" defines.
+The server SHALL answer a control request with one control results message that holds one entry for each addressed process: the server first when the target includes the server, then the clients in ascending client number. Each entry SHALL name the process, the server or a client by its client number, and hold its answer, or no answer when the process did not answer in time. A target with no client, the chosen client included, SHALL give an empty list of entries. The server SHALL forward an operation for a client to that client as a control message, and SHALL NOT forward it to a client of another session. After a list, kill, control or events request, the client SHALL send nothing more. After an attach request, the client SHALL send only the messages "Client messages" defines. A bare attach request SHALL neither create a session nor change its screen area. After bare, the server SHALL send the bare client only snapshots and updates of its window, and exited when that window leaves the layout or the session ends, then close the connection. After a bare attach request, the client SHALL send only key, paste, mouse, resize and detach messages, as "Client messages" defines them, and the server SHALL ignore a key, paste or mouse message that names another window.
 
 #### Scenario: Attach request
 - **WHEN** a client sends an attach request naming `work`
@@ -138,6 +143,20 @@ The server SHALL answer a control request with one control results message that 
 #### Scenario: Control round trip
 - **WHEN** a control request naming `work`, the target client 2 and the operation eval with the source `return 1` and no argument is framed and decoded
 - **THEN** the decoded request equals the original
+
+#### Scenario: Bare attach request
+- **WHEN** a client sends a bare attach request naming `work` and window 2, and `work` holds windows 1 and 2
+- **THEN** the server's next messages are bare naming window 2 and a snapshot of window 2
+- **AND** the server sends no layout and no snapshot of window 1
+
+#### Scenario: Bare attach for an absent session
+- **WHEN** a connection sends a bare attach request naming `absent` to a server that hosts only `default`
+- **THEN** the server sends no such session and closes the connection
+- **AND** the server still hosts only `default`
+
+#### Scenario: Bare attach round trip
+- **WHEN** a bare attach request naming `work` and window 4, and one naming `work` and no window, are framed and decoded
+- **THEN** each decoded request equals the original
 
 #### Scenario: Events request
 - **WHEN** a connection sends an events request naming `work`

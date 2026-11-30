@@ -226,6 +226,7 @@ fn help_lists_subcommands() {
                 "errors",
                 "eval",
                 "cmd",
+                "events",
                 "completions",
                 "install-completions",
                 "test"
@@ -383,6 +384,7 @@ fn session_requests_without_a_server_fail_and_create_nothing() {
         ("requests_no_server_errors", &["errors", "--json"]),
         ("requests_no_server_eval", &["eval", "return 1"]),
         ("requests_no_server_cmd", &["cmd", "--on-server", "x"]),
+        ("requests_no_server_events", &["events"]),
     ] {
         let state = state_home(name);
         let socket = runtime_home(&state).join("gband").join("default.sock");
@@ -412,6 +414,7 @@ fn session_request_events_name_their_server() {
         ("request_socket_kill", "kill-session"),
         ("request_socket_reload", "reload"),
         ("request_socket_errors", "errors"),
+        ("request_socket_events", "events"),
     ] {
         let state = state_home(name);
         let socket = runtime_home(&state).join("gband").join("a.sock");

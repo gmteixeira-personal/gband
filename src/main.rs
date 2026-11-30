@@ -3,6 +3,7 @@ mod remote;
 
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -24,7 +25,7 @@ use gband_core::geometry::Size;
 use gband_core::layout::WindowId;
 use gband_lua::{Config, ConfigError, LoadOptions, Locations, Side};
 use gband_protocol::test;
-use gband_protocol::{Operation, SessionName, Target, Value};
+use gband_protocol::{Operation, ServerMessage, SessionName, Target, Value};
 use gband_server::{INITIAL_AREA, SUN_PATH_MAX, Scripting, ServerConfig, TestChannel};
 use remote::{Destination, Host};
 use tokio::sync::watch;
@@ -151,6 +152,8 @@ enum Command {
     Eval(EvalArgs),
     #[command(about = "Run a command in a client of the session, or a server command")]
     Cmd(CmdArgs),
+    #[command(about = "Print each event of the session as one JSON line")]
+    Events,
     #[command(about = "Print the completion script for SHELL")]
     Completions {
         #[arg(value_name = "SHELL")]
@@ -301,6 +304,7 @@ impl Command {
             | Command::Errors(_)
             | Command::Eval(_)
             | Command::Cmd(_)
+            | Command::Events
             | Command::Relay { .. } => Some(Role::Client),
             Command::Completions { .. } | Command::InstallCompletions { .. } | Command::Test(_) => {
                 None
@@ -319,6 +323,7 @@ impl Command {
             | Command::Errors(_)
             | Command::Eval(_)
             | Command::Cmd(_)
+            | Command::Events
             | Command::Completions { .. }
             | Command::InstallCompletions { .. }
             | Command::Test(_)
@@ -340,6 +345,7 @@ impl Command {
             | Command::Errors(_)
             | Command::Eval(_)
             | Command::Cmd(_)
+            | Command::Events
             | Command::Relay { .. } => None,
         }
     }
@@ -358,7 +364,8 @@ impl Command {
             | Command::Reload(_)
             | Command::Errors(_)
             | Command::Eval(_)
-            | Command::Cmd(_) => None,
+            | Command::Cmd(_)
+            | Command::Events => None,
         }
     }
 
@@ -369,7 +376,11 @@ impl Command {
     fn follows_the_window(&self) -> bool {
         matches!(
             self,
-            Command::Reload(_) | Command::Errors(_) | Command::Eval(_) | Command::Cmd(_)
+            Command::Reload(_)
+                | Command::Errors(_)
+                | Command::Eval(_)
+                | Command::Cmd(_)
+                | Command::Events
         )
     }
 }
@@ -527,6 +538,7 @@ fn local(
         }
         Command::Eval(args) => eval(Remote::new(socket, session, selection), args),
         Command::Cmd(args) => cmd(Remote::new(socket, session, selection), args),
+        Command::Events => events(socket, session, selection),
         Command::Relay { size, no_start } => relay(socket, session, size, no_start),
         Command::Completions { .. } | Command::InstallCompletions { .. } | Command::Test(_) => {
             unreachable!("standalone subcommands return before logging starts")
@@ -956,6 +968,28 @@ fn cmd(remote: Remote, args: CmdArgs) -> Result<ExitCode> {
     remote.run(args.place.target(), operation, |entries| {
         control::cmd(entries, &missing, args.output.json)
     })
+}
+
+fn events(socket: PathBuf, session: SessionName, selection: &Selection) -> Result<ExitCode> {
+    let (config, transport) = client(socket, session, selection, false)?;
+    let mut stdout = std::io::stdout().lock();
+    gband_client::events(&config, &transport, |message| {
+        let line = match &message {
+            ServerMessage::Watching { session, windows } => {
+                control::snapshot_line(session, windows)
+            }
+            ServerMessage::Streamed(event) => control::event_line(event),
+            _ => return Ok(ControlFlow::Continue(())),
+        };
+        match writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
+            Ok(()) => Ok(ControlFlow::Continue(())),
+            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                Ok(ControlFlow::Break(()))
+            }
+            Err(error) => Err(error).context("cannot write to standard output"),
+        }
+    })?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn kill_server(socket: &Path) -> Result<ExitCode> {

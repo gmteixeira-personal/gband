@@ -1,7 +1,10 @@
+use std::ops::ControlFlow;
 use std::time::Duration;
 
-use anyhow::{Result, bail};
-use gband_protocol::{ClientMessage, Entry, Operation, ServerMessage, SessionSummary, Target};
+use anyhow::{Context, Result, bail};
+use gband_protocol::{
+    ClientMessage, Entry, IoError, Operation, ServerMessage, SessionSummary, Target,
+};
 
 use crate::connect::terminal_size;
 use crate::{ClientConfig, Transport, connect, runtime};
@@ -67,6 +70,44 @@ pub fn kill_session(config: &ClientConfig, transport: &impl Transport) -> Result
                 bail!("no session named {session} on {transport}")
             }
             _ => bail!("the server sent an unexpected answer to a kill request"),
+        }
+    })
+}
+
+pub fn events(
+    config: &ClientConfig,
+    transport: &impl Transport,
+    mut on_message: impl FnMut(ServerMessage) -> Result<ControlFlow<()>>,
+) -> Result<()> {
+    let session = &config.session;
+    runtime()?.block_on(async {
+        let mut connection = connect(config, transport, terminal_size()).await?;
+        connection
+            .send(&ClientMessage::Events {
+                session: session.clone(),
+            })
+            .await?;
+        match connection.receive().await? {
+            watching @ ServerMessage::Watching { .. } => {
+                if on_message(watching)?.is_break() {
+                    return Ok(());
+                }
+            }
+            ServerMessage::NoSuchSession => bail!("no session named {session} on {transport}"),
+            _ => bail!("the server sent an unexpected answer to an events request"),
+        }
+        loop {
+            let message = match connection.reader.recv::<ServerMessage>().await {
+                Ok(Some(message)) => message,
+                Ok(None) | Err(IoError::Io(_)) => return Ok(()),
+                Err(error) => return Err(error).context("cannot read from the server"),
+            };
+            if !matches!(message, ServerMessage::Streamed(_)) {
+                bail!("the server sent an unexpected message in an event stream");
+            }
+            if on_message(message)?.is_break() {
+                return Ok(());
+            }
         }
     })
 }

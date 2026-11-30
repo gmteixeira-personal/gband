@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -489,6 +489,40 @@ fn remote_events() {
     let events = remote.client_events();
     assert!(!events.is_empty());
     assert!(events.iter().all(|line| line.contains("u@h")), "{events:?}");
+}
+
+#[test]
+fn remote_events_stream() {
+    let remote = Remote::new("remote-events-stream");
+    let mut server = remote
+        .command(GBAND, &["-s", "work", "server"])
+        .env("SHELL", "/bin/sh")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_until(|| remote.socket().exists(), "the server socket");
+    remote.shell_of(&server);
+    let mut stream = remote
+        .command(GBAND, &["-r", "u@h", "-s", "work", "events"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(stream.stdout.take().unwrap()).lines();
+    let snapshot = lines.next().unwrap().unwrap();
+    assert!(snapshot.contains(r#""event":"Snapshot""#), "{snapshot}");
+    assert!(snapshot.contains(r#""session":"work""#), "{snapshot}");
+    assert!(stream.try_wait().unwrap().is_none());
+    assert_eq!(remote.recorded(), ["-T -- u@h gband '-s' 'work' 'events'"]);
+    let output = remote.run(&["-s", "work", "kill-session"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let last = lines.map(Result::unwrap).last().unwrap();
+    assert_eq!(last, r#"{"event":"SessionEnded"}"#);
+    assert_eq!(stream.wait().unwrap().code(), Some(0));
+    wait_process_exit(&mut server);
 }
 
 #[test]

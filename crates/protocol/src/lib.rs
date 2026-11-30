@@ -12,7 +12,7 @@ pub use frame::{Decoder, FrameError, HEADER_LEN, MAX_FRAME_LEN, decode, encode, 
 pub use io::{IoError, MessageReader, MessageWriter};
 pub use message::{
     Answer, ClientMessage, Entry, ExecutableId, Hello, HelloReply, Operation, PROTOCOL_VERSION,
-    Process, Requirement, ServerMessage, Target,
+    Process, Requirement, ServerMessage, StreamEvent, Target, WatchedWindow,
 };
 pub use session::{DEFAULT_SESSION, SESSION_NAME_MAX, SessionName, SessionSummary};
 pub use value::{Key, MAX_DEPTH, Value, varint_len};

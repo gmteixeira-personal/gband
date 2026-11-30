@@ -1,6 +1,7 @@
+use gband_core::event::LayoutEvent;
 use gband_core::geometry::CellSize;
 use gband_core::input::{Key, MouseEvent};
-use gband_core::layout::{Layout, SessionAction, WindowId};
+use gband_core::layout::{BandId, Layout, SessionAction, WindowId};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::session::{SessionName, SessionSummary};
 use crate::value::Value;
 
-pub const PROTOCOL_VERSION: u32 = 19;
+pub const PROTOCOL_VERSION: u32 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -89,6 +90,9 @@ pub enum ClientMessage {
         session: SessionName,
         window: Option<WindowId>,
     },
+    Events {
+        session: SessionName,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +172,43 @@ pub enum ServerMessage {
         window: WindowId,
         drawn: bool,
     },
+    Watching {
+        session: SessionName,
+        windows: Vec<WatchedWindow>,
+    },
+    Streamed(StreamEvent),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchedWindow {
+    pub window: WindowId,
+    pub band: BandId,
+    pub floating: bool,
+    pub state: Vec<(String, Value)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StreamEvent {
+    Layout(LayoutEvent),
+    WindowExited {
+        window: WindowId,
+        code: Option<u32>,
+        signal: Option<i32>,
+    },
+    ClientAttached {
+        client: u64,
+    },
+    ClientDetached {
+        client: u64,
+    },
+    WindowState {
+        window: WindowId,
+        key: String,
+        value: Option<Value>,
+        previous: Option<Value>,
+    },
+    Missed(u64),
+    Ended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
