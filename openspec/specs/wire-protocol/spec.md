@@ -23,7 +23,7 @@ Every message in either direction SHALL be sent as one frame. A frame is a 4-byt
 - **AND** it keeps serving its other clients
 
 ### Requirement: Handshake
-The first frame a client sends SHALL be a hello. The hello's payload SHALL begin with the client's protocol version, encoded the same way in every protocol version, followed by the client's terminal size. The first frame the server sends SHALL answer it. The server SHALL decode the leading version on its own, and compare it with its own version before it decodes anything that follows it. When the versions differ, the answer SHALL reject the client and carry the server's protocol version, whatever bytes follow the version, and the server SHALL then close the connection. When the versions are equal and the rest of the hello decodes, the answer SHALL accept the client and carry the server's protocol version. The leading version and the answer SHALL keep the same encoding in every later protocol version, so that two versions can always detect each other. The fields after the leading version MAY change in a later protocol version. The current protocol version SHALL be 20.
+The first frame a client sends SHALL be a hello. The hello's payload SHALL begin with the client's protocol version, encoded the same way in every protocol version, followed by the client's terminal size. The first frame the server sends SHALL answer it. The server SHALL decode the leading version on its own, and compare it with its own version before it decodes anything that follows it. When the versions differ, the answer SHALL reject the client and carry the server's protocol version, whatever bytes follow the version, and the server SHALL then close the connection. When the versions are equal and the rest of the hello decodes, the answer SHALL accept the client and carry the server's protocol version. The leading version and the answer SHALL keep the same encoding in every later protocol version, so that two versions can always detect each other. The fields after the leading version MAY change in a later protocol version. The current protocol version SHALL be 21.
 
 #### Scenario: Matching versions
 - **WHEN** a version 2 client sends its hello to a version 2 server
@@ -115,6 +115,10 @@ The first frame a client sends SHALL be a hello. The hello's payload SHALL begin
 - **WHEN** a client speaking protocol version 19 sends its hello to a server speaking version 20
 - **THEN** the server rejects it with version 20 and closes the connection
 
+#### Scenario: Version 20 client meets a version 21 server
+- **WHEN** a client speaking protocol version 20 sends its hello to a server speaking version 21
+- **THEN** the server rejects it with version 21 and closes the connection
+
 ### Requirement: Client messages
 After an attach request, a client SHALL send only these messages:
 
@@ -135,7 +139,7 @@ After an attach request, a client SHALL send only these messages:
 | reload | nothing; it asks the server for a forced reload, as the configuration capability's "Forced reload" defines |
 | control answer | a call number from a control message, and the answer to its operation, as "Control operations" in "Requests" defines |
 
-Window and band identifiers SHALL name windows and bands of the client's session. The server SHALL ignore a window identifier in a shown message or a focus message that names no window of the client's session. The open window action SHALL name a band, optionally the window whose column the new column follows, optionally the new column's width, whether the window floats, whether the client asks to focus the new window, and what the window holds: either a program, which is optionally named as a command line or as an argument list, or plugin content with a request number. Every other action SHALL name a window. Consume or expel and move column SHALL also name their direction, left or right. Move window SHALL also name its direction, down or up. Toggle floating SHALL also name optionally the tiled window to tile after, and SHALL name either no layer, the floating layer or the tiled layer, as the session-server capability's "Session actions" defines. Set position SHALL also name a column and a row. Set width SHALL also name a width. Set height SHALL also name either a number of rows or a weight. Grow and shrink of a width and of a height SHALL also name a step. Move to place SHALL also name a reference window and a place: a new column left of the reference window's column, a new column right of it, above the reference window, or below it. A rename SHALL name a window that runs a program. A width, a weight and a step SHALL each be a fraction in lowest terms. A client SHALL NOT reuse a call number while its call is unanswered. A client SHALL answer each control message with exactly one control answer that carries its call number. A client that detaches SHALL send detach, then close the connection.
+Window and band identifiers SHALL name windows and bands of the client's session. The server SHALL ignore a window identifier in a shown message or a focus message that names no window of the client's session. The open window action SHALL name a band, optionally the window whose column the new column follows, optionally the new column's width, whether the window floats, whether the client asks to focus the new window, and what the window holds: either a program, which is optionally named as a command line or as an argument list, or plugin content with a request number. A program SHALL also name, optionally, a working directory as an absolute path, and a list of environment variables, each a name and a value. Every other action SHALL name a window. Consume or expel and move column SHALL also name their direction, left or right. Move window SHALL also name its direction, down or up. Toggle floating SHALL also name optionally the tiled window to tile after, and SHALL name either no layer, the floating layer or the tiled layer, as the session-server capability's "Session actions" defines. Set position SHALL also name a column and a row. Set width SHALL also name a width. Set height SHALL also name either a number of rows or a weight. Grow and shrink of a width and of a height SHALL also name a step. Move to place SHALL also name a reference window and a place: a new column left of the reference window's column, a new column right of it, above the reference window, or below it. A rename SHALL name a window that runs a program. A width, a weight and a step SHALL each be a fraction in lowest terms. A client SHALL NOT reuse a call number while its call is unanswered. A client SHALL answer each control message with exactly one control answer that carries its call number. A client that detaches SHALL send detach, then close the connection.
 
 #### Scenario: Detach message
 - **WHEN** a client sends detach
@@ -230,6 +234,10 @@ Window and band identifiers SHALL name windows and bands of the client's session
 #### Scenario: Control message answered
 - **WHEN** the server sends an attached client a control message with call number 4 and the operation errors
 - **THEN** the client sends one control answer with call number 4
+
+#### Scenario: Open window round trip
+- **WHEN** an action message holding open window, naming band 1, the argument list `claude`, the working directory `/src/wt-a` and the variable `CARD=a1`, is framed and decoded
+- **THEN** the decoded message equals the original, working directory and variable included
 
 ### Requirement: Server messages
 After the handshake, a server SHALL send only these messages:
@@ -355,7 +363,7 @@ A sessions message SHALL hold, for each session, its name, the number of windows
 | eval | a chunk of Lua source, and a list of plain data arguments | the chunk's return values as plain data values, or an error message |
 | command | a command's full name, and its arguments as a plain data value | the command's result as a plain data value, or an error message |
 
-The server SHALL answer a control request with one control results message that holds one entry for each addressed process: the server first when the target includes the server, then the clients in ascending client number. Each entry SHALL name the process, the server or a client by its client number, and hold its answer, or no answer when the process did not answer in time. A target with no client, the chosen client included, SHALL give an empty list of entries. The server SHALL forward an operation for a client to that client as a control message, and SHALL NOT forward it to a client of another session. After a list, kill, control or events request, the client SHALL send nothing more. After an attach request, the client SHALL send only the messages "Client messages" defines. A bare attach request SHALL neither create a session nor change its screen area. After bare, the server SHALL send the bare client only snapshots and updates of its window, and exited when that window leaves the layout or the session ends, then close the connection. After a bare attach request, the client SHALL send only key, paste, mouse, resize and detach messages, as "Client messages" defines them, and the server SHALL ignore a key, paste or mouse message that names another window.
+The server SHALL answer a control request with one control results message that holds one entry for each addressed process: the server first when the target includes the server, then the clients in ascending client number. Each entry SHALL name the process, the server or a client by its client number, and hold its answer, or no answer when the process did not answer in time. A target with no client, the chosen client included, SHALL give an empty list of entries. The server SHALL answer no such session when it hosts no session of the request's name, except for an eval operation whose target is the server alone, which it SHALL run and answer. The server SHALL pass an eval operation's session name to the chunk it runs, as the remote-control capability's "Eval subcommand" defines. The server SHALL forward an operation for a client to that client as a control message, and SHALL NOT forward it to a client of another session. After a list, kill, control or events request, the client SHALL send nothing more. After an attach request, the client SHALL send only the messages "Client messages" defines. A bare attach request SHALL neither create a session nor change its screen area. After bare, the server SHALL send the bare client only snapshots and updates of its window, and exited when that window leaves the layout or the session ends, then close the connection. After a bare attach request, the client SHALL send only key, paste, mouse, resize and detach messages, as "Client messages" defines them, and the server SHALL ignore a key, paste or mouse message that names another window.
 
 #### Scenario: Attach request
 - **WHEN** a client sends an attach request naming `work`
@@ -378,7 +386,7 @@ The server SHALL answer a control request with one control results message that 
 - **THEN** the server sends each attached client a control message, and then the third connection one control results message with two entries in ascending client number, and closes the connection
 
 #### Scenario: Control request for an absent session
-- **WHEN** a connection sends a control request naming `absent` to a server that hosts only `default`
+- **WHEN** a connection sends a control request naming `absent`, with the target every client and the operation errors, to a server that hosts only `default`
 - **THEN** the server sends no such session and closes the connection
 
 #### Scenario: Control round trip
@@ -407,6 +415,10 @@ The server SHALL answer a control request with one control results message that 
 #### Scenario: Events request for an absent session
 - **WHEN** a connection sends an events request naming `absent` to a server that hosts only `default`
 - **THEN** the server sends no such session and closes the connection
+
+#### Scenario: Server eval for an absent session
+- **WHEN** a connection sends a control request naming `absent`, the target the server and the operation eval with the source `return gband.side`, to a server that hosts only `default`
+- **THEN** the server sends one control results message whose one entry is the server's, holding `"server"`, and closes the connection
 
 ### Requirement: Plain data values
 Every plain data value, as the plugin-bridge capability defines it, SHALL be carried in a message as one encoding of its own: nil, a boolean, a signed 64-bit integer, a 64-bit float, a byte string, or a table as a list of key and value pairs in which each key is an integer or a byte string. The encoding SHALL be the same over every transport. A side that receives a value nested more than 32 tables deep SHALL close the connection and record the reason in its log.

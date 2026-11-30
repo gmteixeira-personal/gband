@@ -236,7 +236,7 @@ A runtimepath entry other than the `user` directory SHALL be a plugin when it ho
 - **THEN** a plugin error at that line is reported and no binding is made
 
 ### Requirement: Side guard
-Each process's `gband` table SHALL hold only the API of its side. Reading a field of `gband`, or of `gband.action`, that only another side provides SHALL raise an error naming the field and the side that provides it, at the line of the read. The fields only the client provides SHALL be `bind`, `unbind`, `spawn`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `window`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core`, and the view and client actions in `gband.action`. The fields only the server provides SHALL be `sessions` and `session`. Every other field the plugins, configuration, lua-events and lua-commands capabilities define SHALL exist on the client and the server, with each side's own behaviour where the server-runtime capability defines one. The test side's `gband` SHALL hold only `side`, `api_version` and `core`, whose fields are the test-side primitives the plugin-testing capability's API documentation gives: `register` and `wrap`. Reading any other field that the client or the server provides there SHALL raise an error naming the field and the sides that provide it.
+Each process's `gband` table SHALL hold only the API of its side. Reading a field of `gband`, or of `gband.action`, that only another side provides SHALL raise an error naming the field and the side that provides it, at the line of the read. The fields only the client provides SHALL be `bind`, `unbind`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `window`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core`, and the view and client actions in `gband.action`. The fields only the server provides SHALL be `sessions` and `session`. `spawn` SHALL exist on the client and the server, as the configuration capability's "Spawn a program" and the server-runtime capability's "Server spawn" define. Every other field the plugins, configuration, lua-events and lua-commands capabilities define SHALL exist on the client and the server, with each side's own behaviour where the server-runtime capability defines one. The test side's `gband` SHALL hold only `side`, `api_version` and `core`, whose fields are the test-side primitives the plugin-testing capability's API documentation gives: `register` and `wrap`. Reading any other field that the client or the server provides there SHALL raise an error naming the field and the sides that provide it.
 
 #### Scenario: Client API in the server
 - **WHEN** line 3 of a plugin's `server.lua` reads `gband.keymap`
@@ -285,3 +285,7 @@ Each process's `gband` table SHALL hold only the API of its side. Reading a fiel
 #### Scenario: Test primitives
 - **WHEN** a test file reads `gband.core.register`
 - **THEN** it is a function, and reading `gband.core.owner` there raises an error naming the client
+
+#### Scenario: Spawn in the server
+- **WHEN** line 2 of a plugin's `server.lua` reads `gband.spawn`
+- **THEN** it is a function, and no plugin error is reported

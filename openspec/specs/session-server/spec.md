@@ -77,7 +77,9 @@ At most one server SHALL serve a socket path. Servers selected with different op
 - **THEN** both servers run, each with its own shell
 
 ### Requirement: Window program
-On creating a session, the server SHALL open that session's first window. Every window other than a drawn window SHALL run, in its own new PTY, the program its open window action names, or the user's shell when the action names none and for the first window. The user's shell SHALL be `$SHELL` when it is set, otherwise the user's login shell. A program named as a command line SHALL run as the user's shell with the arguments `-c` and that command line. A program named as an argument list SHALL run as that list. The program SHALL start in its session's working directory. Its environment SHALL be the server's without `GBAND_TEST_SOCKET` or `GBAND_PANE`, with `TERM=xterm-256color`, `COLORTERM=truecolor`, `GBAND` set to the socket path, `GBAND_SESSION` set to the session's name and `GBAND_WINDOW` set to the window's identifier in decimal. The PTY's initial size SHALL be the terminal size the layout gives the window for its session's current screen area.
+On creating a session, the server SHALL open that session's first window. Every window other than a drawn window SHALL run, in its own new PTY, the program its open window action names, or the user's shell when the action names none and for the first window. The first window of a session that the server-runtime capability's "Spawn creates a missing session" creates SHALL instead run the program, in the working directory and with the variables, that the spawn names. The user's shell SHALL be `$SHELL` when it is set, otherwise the user's login shell. A program named as a command line SHALL run as the user's shell with the arguments `-c` and that command line. A program named as an argument list SHALL run as that list. The program SHALL start in the working directory its open window action names, or in its session's working directory when the action names none. Its environment SHALL be the server's without `GBAND_TEST_SOCKET` or `GBAND_PANE`, with the variables its open window action names set over it, and then with `TERM=xterm-256color`, `COLORTERM=truecolor`, `GBAND` set to the socket path, `GBAND_SESSION` set to the session's name and `GBAND_WINDOW` set to the window's identifier in decimal. The PTY's initial size SHALL be the terminal size the layout gives the window for its session's current screen area.
+
+When the working directory an open window action names is not a directory on the server's machine, the program SHALL NOT start, and the server SHALL handle the action as it handles a program that cannot start.
 
 #### Scenario: Environment of the window
 - **WHEN** a client attaches and the user runs `echo $TERM $COLORTERM $GBAND` in the window
@@ -110,6 +112,18 @@ On creating a session, the server SHALL open that session's first window. Every 
 #### Scenario: Test channel kept out of windows
 - **WHEN** a server runs with `GBAND_TEST_SOCKET` set and the user runs `echo "[$GBAND_TEST_SOCKET]"` in a window
 - **THEN** the window prints `[]`
+
+#### Scenario: Working directory of the action
+- **WHEN** the session's working directory is `/home/u`, and a client asks to open a window naming the command line `pwd; sleep 5` and the working directory `/tmp`
+- **THEN** the new window prints `/tmp`
+
+#### Scenario: Variables of the action
+- **WHEN** a client asks to open a window naming the command line `echo $CARD $GBAND_SESSION; sleep 5` and the variables `CARD=a1` and `GBAND_SESSION=other`, in the session `work`
+- **THEN** the new window prints `a1 work`
+
+#### Scenario: Working directory that does not exist
+- **WHEN** a client asks to open a window naming the working directory `/no/such/dir`
+- **THEN** the server records the reason in its log and the layout is unchanged
 
 ### Requirement: Authoritative screen
 The server SHALL keep each window's screen state by feeding everything the window's program writes to its PTY into a terminal grid of its own. A drawn window has no program, and its screen SHALL be the one its owner's content messages write, as "Drawn windows" defines. The server SHALL keep reading every window's PTY whether or not a client is attached, so no program ever blocks on output. Escape sequences a grid does not handle SHALL be recorded in the server log at `debug` level, naming the sequence.
