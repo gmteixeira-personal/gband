@@ -46,7 +46,12 @@ fn shows(client: &Attached, text: &str) {
 }
 
 fn line(screen: &Grid, row: usize) -> String {
-    screen.contents().lines().nth(row).unwrap_or_default().to_owned()
+    screen
+        .contents()
+        .lines()
+        .nth(row)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn type_line(client: &mut Attached, line: &str) {
@@ -58,7 +63,11 @@ fn size(client: &mut Attached, expected: &str) {
     loop {
         type_line(client, "clear; stty size");
         std::thread::sleep(std::time::Duration::from_millis(300));
-        if client.contents().lines().any(|line| line.trim_end() == expected) {
+        if client
+            .contents()
+            .lines()
+            .any(|line| line.trim_end() == expected)
+        {
             return;
         }
         assert!(
@@ -88,7 +97,10 @@ fn stderr(output: &Output) -> String {
 fn shell_of_bare(client: &mut Attached, env: &TestEnv) -> i32 {
     type_line(client, "echo pid=$$");
     client.wait_for("the shell pid", |screen| {
-        screen.contents().lines().any(|line| line.starts_with("pid="))
+        screen
+            .contents()
+            .lines()
+            .any(|line| line.starts_with("pid="))
     });
     let pid = client
         .contents()

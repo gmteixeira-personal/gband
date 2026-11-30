@@ -20,8 +20,8 @@ use gband_client::{
     Bare, ClientConfig, Configuration, Inside, Outcome, Report, SshTransport, Transport,
     UnixTransport,
 };
-use gband_core::layout::WindowId;
 use gband_core::geometry::Size;
+use gband_core::layout::WindowId;
 use gband_lua::{Config, ConfigError, LoadOptions, Locations, Side};
 use gband_protocol::test;
 use gband_protocol::{Operation, SessionName, Target, Value};
@@ -466,12 +466,9 @@ fn main() -> ExitCode {
             gband: cli.remote_gband,
         };
         return finish(match command {
-            Command::Attach(args) => attach_remote(
-                host,
-                cli.session.unwrap_or_default(),
-                &cli.selection,
-                &args,
-            ),
+            Command::Attach(args) => {
+                attach_remote(host, cli.session.unwrap_or_default(), &cli.selection, &args)
+            }
             command => remote::forwarded(&arguments, &Cli::command())
                 .and_then(|forwarded| host.run(&forwarded, command.reads_stdin())),
         });

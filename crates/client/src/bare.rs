@@ -215,9 +215,6 @@ mod tests {
 
     #[test]
     fn focus_report_sends_nothing() {
-        assert_eq!(
-            message(WindowId(2), TerminalInput::Focus(true)),
-            None
-        );
+        assert_eq!(message(WindowId(2), TerminalInput::Focus(true)), None);
     }
 }

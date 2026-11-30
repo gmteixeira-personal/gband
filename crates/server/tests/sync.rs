@@ -98,7 +98,9 @@ async fn version_eighteen_client_is_rejected_by_version_nineteen() {
 #[tokio::test(flavor = "multi_thread")]
 async fn bare_attach_request() {
     let server = TestServer::start("bare-request", &["/bin/sh"]).await;
-    let mut client = server.attach_to("work", std::path::Path::new("/"), 80, 24).await;
+    let mut client = server
+        .attach_to("work", std::path::Path::new("/"), 80, 24)
+        .await;
     let first = client.first();
     let second = client.open_after(first).await;
     let (mut peer, answer) = server.bare_answer("work", Some(second), 100, 30).await;
@@ -161,10 +163,7 @@ async fn bare_attach_for_an_absent_session() {
     let (mut peer, answer) = server.bare_answer("absent", None, 80, 24).await;
     assert_eq!(answer, ServerMessage::NoSuchSession);
     assert!(peer.closes().await);
-    assert_eq!(
-        server.listed().await,
-        [("default".to_owned(), 1, 0)]
-    );
+    assert_eq!(server.listed().await, [("default".to_owned(), 1, 0)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -221,7 +220,9 @@ async fn bare_client_receives_exited_when_its_window_leaves() {
     client.type_line_to(second, "exit").await;
     bare.wait_until(|bare| bare.exited).await;
     assert!(bare.peer.closes().await);
-    client.wait_until(|client| client.windows() == [first]).await;
+    client
+        .wait_until(|client| client.windows() == [first])
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

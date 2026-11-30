@@ -59,8 +59,8 @@ use crate::animation::{
     ANIMATIONS_VARIABLE, Animations, Drawn, FRAME, HeldBands, Hold, Presentation, Targets,
     parse_animations,
 };
-use crate::bindings::{Command, Keymap, Leader, ROOT};
 pub use crate::bare::{Bare, Inside, run_bare};
+use crate::bindings::{Command, Keymap, Leader, ROOT};
 pub use crate::channel::TestChannel;
 use crate::channel::{Channel, Served};
 use crate::color::ColorSupport;

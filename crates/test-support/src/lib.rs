@@ -783,10 +783,7 @@ impl BareClient {
                 Ok(None) => panic!("bare connection closed while waiting"),
                 Err(_) => panic!(
                     "timed out waiting\n{}",
-                    self.grid
-                        .as_ref()
-                        .map(Grid::contents)
-                        .unwrap_or_default()
+                    self.grid.as_ref().map(Grid::contents).unwrap_or_default()
                 ),
             }
         }
