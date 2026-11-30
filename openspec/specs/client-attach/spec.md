@@ -28,7 +28,7 @@ Defines `gband attach`: the client that connects the user's terminal to a sessio
 - **AND** nothing is sent on the socket
 
 ### Requirement: Start a server when none is running
-When nothing accepts connections on the socket path, `gband attach` SHALL start `gband server` from its own executable, addressing the same socket path with `-p` and passing the session name `-s` names and its reported size, as "Ribbon area beside the bars" defines, with `--size`, detached from the client's terminal and session, with the client's working directory and environment, and with standard input, output and error on `/dev/null`. It SHALL then connect to it. If no connection succeeds within 5 seconds, the client SHALL print one line to standard error naming the socket path and the server log, and exit with status 1.
+When nothing accepts connections on the socket path, `gband attach` SHALL start `gband server` from its own executable, addressing the same socket path with `-p` and passing the session name `-s` names and its reported size, as "Ribbon area beside the bars" defines, with `--size`, detached from the client's terminal and session, with the client's working directory and environment, and with standard input, output and error on `/dev/null`. It SHALL then connect to it. If no connection succeeds within 5 seconds, the client SHALL print one line to standard error naming the socket path and the server log, and exit with status 1. A bare client, as the bare-attach capability defines, SHALL start no server.
 
 #### Scenario: First attach starts the session
 - **WHEN** no server is running and the user runs `gband attach` in `~/repos/gband`
@@ -59,8 +59,15 @@ When nothing accepts connections on the socket path, `gband attach` SHALL start 
 - **THEN** the client prints one line to standard error naming the socket path and the server log
 - **AND** it exits with status 1 within 5 seconds
 
+#### Scenario: Bare client starts no server
+- **WHEN** no server is running and the user runs `gband attach --bare`
+- **THEN** no server is started
+- **AND** the process exits with status 1
+
 ### Requirement: Refuse to nest
 `gband attach` SHALL refuse to run when the `GBAND` environment variable is set, is not empty, and holds the socket path the client resolved, because the client would then show the window's own server inside one of its windows. It SHALL print one line to standard error saying so, and exit with status 1 without connecting. Attaching from a window to a server on another socket path SHALL be allowed.
+
+A bare client, as the bare-attach capability defines, SHALL refuse only when it would show the window it runs in: `GBAND` holds the socket path it resolved, `GBAND_SESSION` names its session, and `GBAND_WINDOW` names the window the server picked for it. It SHALL check this after the server names that window and before it changes the terminal, print one line to standard error saying so, send detach and exit with status 1.
 
 #### Scenario: Attach inside a window
 - **WHEN** the user runs `gband attach` without an option in a gband window
@@ -74,6 +81,15 @@ When nothing accepts connections on the socket path, `gband attach` SHALL start 
 #### Scenario: Another server from a window
 - **WHEN** the user runs `gband -S feature attach` in a window of the default server
 - **THEN** the client attaches to the server named `feature`
+
+#### Scenario: Bare client of another window
+- **WHEN** the user runs `gband attach --bare --window 2` in window 1 of the default server's session `default`
+- **THEN** the bare client shows window 2
+
+#### Scenario: Bare client of its own window
+- **WHEN** the user runs `gband attach --bare --window 1` in window 1 of the default server's session `default`
+- **THEN** standard error says that the client would show the window it runs in
+- **AND** the process exits with status 1 and the terminal is unchanged
 
 ### Requirement: Require a terminal
 `gband attach` SHALL refuse to run when its standard input or standard output is not a terminal. It SHALL print one line to standard error saying so, and exit with status 1 without connecting or starting a server.
@@ -156,6 +172,7 @@ Whenever the client exits after taking the terminal, it SHALL first end any sync
 |---|---|---|
 | the user detached | `[detached]` | 0 |
 | the session ended | `[exited]` | 0 |
+| a bare client's window left the layout, as the bare-attach capability defines | `[exited]` | 0 |
 | the connection closed without the server saying why | `[lost server]` | 1 |
 
 #### Scenario: Detach and reattach
@@ -174,6 +191,10 @@ Whenever the client exits after taking the terminal, it SHALL first end any sync
 #### Scenario: Exit ends a synchronized update
 - **WHEN** the client exits while a frame's `\e[?2026h` has no matching `\e[?2026l`
 - **THEN** the client writes `\e[?2026l` before it leaves the alternate screen
+
+#### Scenario: Bare window closes
+- **WHEN** a bare client shows window 2, and the shell in window 2 exits while window 1 keeps running
+- **THEN** the bare client restores the terminal, prints `[exited]` and exits with status 0
 
 ### Requirement: Key bindings
 The client SHALL take its key tables, its modes and its prefix key from the configuration, as the configuration capability defines them. The client SHALL keep one active key table, which SHALL be `root` outside a key sequence and outside a mode. While `root` is active, a key bound in `root` SHALL run its binding, and the prefix key SHALL make `prefix` the active table. The client SHALL send neither to the server. Any other key while `root` is active SHALL go to the focused plugin window when there is one, as the plugin-windows capability defines, and SHALL otherwise be sent to the focused window, or, while multi mode is on, to every window of the viewed band, as the multi-mode capability defines.

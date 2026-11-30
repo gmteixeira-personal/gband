@@ -252,7 +252,7 @@ When the server receives SIGTERM, it SHALL send SIGHUP to every window's program
 - **THEN** the client shows a new shell with a different process id
 
 ### Requirement: Screen area follows the latest client
-Each session SHALL have its own screen area. A session's screen area SHALL be the reported size of the client that most recently attached to that session or reported a resize from it, as the client-attach capability defines the reported size: the client's terminal less the columns its bars take. Before any client has, it SHALL be the area the session started at, as "Session on start" and "Attach creates a missing session" define. A client detaching SHALL NOT change the screen area. A client SHALL NOT change the screen area of a session it is not attached to. Each window's terminal size SHALL be the terminal size the layout capability's tile geometry gives that window for its session's screen area. The server SHALL bring each window's PTY to its terminal size as "Window resizes" defines.
+Each session SHALL have its own screen area. A session's screen area SHALL be the reported size of the client that most recently attached to that session or reported a resize from it, bare clients as the bare-attach capability defines them left out, as the client-attach capability defines the reported size: the client's terminal less the columns its bars take. Before any client has, it SHALL be the area the session started at, as "Session on start" and "Attach creates a missing session" define. A client detaching SHALL NOT change the screen area. A client SHALL NOT change the screen area of a session it is not attached to. Each window's terminal size SHALL be the terminal size the layout capability's tile geometry gives that window for its session's screen area, except a window a bare client shows, as "Window resizes" defines. The server SHALL bring each window's PTY to its terminal size as "Window resizes" defines.
 
 #### Scenario: Newer client sets the area
 - **WHEN** a client reporting the size 120×40 is attached and a second client reporting the size 100×30 attaches, and the session holds one shown window in a column of width 1/2
@@ -278,6 +278,10 @@ Each session SHALL have its own screen area. A session's screen area SHALL be th
 #### Scenario: Width change resizes the window
 - **WHEN** the screen area is 90×30 and a client cycles the width of a shown window's column from 1/2 to 2/3
 - **THEN** that window's PTY becomes 58 columns by 28 rows
+
+#### Scenario: Bare client keeps the area
+- **WHEN** a client reporting the size 80×24 is attached and a bare client with a 120×40 terminal attaches and then resizes to 100×30
+- **THEN** the session's screen area stays 80×24
 
 ### Requirement: Session actions
 The server SHALL own the session's layout, as the layout capability defines it, and change it only through session actions. It SHALL apply the session actions of every client, and those the server's Lua calls as the server-runtime capability defines, in the order it receives them, and send the resulting layout to every attached client. An action that names a window or a band no longer in the layout SHALL be ignored. The session actions SHALL be:
@@ -583,11 +587,11 @@ When a client asks to attach to a session the server does not host, the server S
 ### Requirement: Window resizes
 The server SHALL send every change of the screen area or the layout to the attached clients at once, as "State updates" defines, without waiting for the PTYs.
 
-A window SHALL be shown when at least one client attached to its session reports it among its shown windows, as the wire-protocol capability defines. A client that detaches or disconnects SHALL show no window. A window SHALL be unshown until a client reports it.
+A window SHALL be shown when at least one client attached to its session reports it among its shown windows, as the wire-protocol capability defines, or a bare client shows it, as the bare-attach capability defines. A client that detaches or disconnects SHALL show no window. A window SHALL be unshown until a client reports it.
 
-A window's terminal size SHALL be its tile's, as the layout capability gives it, when the window is tiled, and its box's, as the floating-windows capability gives it, when the window floats.
+A window a bare client shows SHALL take the terminal size of the bare client showing it that most recently attached or reported a resize. Any other window's terminal size SHALL be its tile's, as the layout capability gives it, when the window is tiled, and its box's, as the floating-windows capability gives it, when the window floats. A client that draws a window whose PTY size differs from its tile or box SHALL draw the window's grid from the tile's or box's top-left content cell, clipped to it.
 
-The server SHALL resize PTYs only when the session has settled: 100 ms have passed since the last change of the screen area, the layout or the set of shown windows. It SHALL then resize every shown window, and every tab of a tabbed column one of whose tabs is shown, as the tabbed-columns capability defines tabs, whose PTY size differs from its terminal size, once, to that terminal size. Any other window SHALL keep its PTY size, whatever the screen area and the layout give it. A new window's PTY SHALL start at its terminal size.
+The server SHALL resize PTYs only when the session has settled: 100 ms have passed since the last change of the screen area, the layout, the set of shown windows or a bare client's terminal size. It SHALL then resize every shown window, and every tab of a tabbed column one of whose tabs is shown, as the tabbed-columns capability defines tabs, whose PTY size differs from its terminal size, once, to that terminal size. Any other window SHALL keep its PTY size, whatever the screen area and the layout give it. A new window's PTY SHALL start at its terminal size.
 
 #### Scenario: Burst of terminal resizes
 - **WHEN** a client attached to an 80×24 session showing one window in a column of width 1/2 reports resizes to 90×25, 95×28 and 100×30, each less than 100 ms after the last
@@ -628,6 +632,19 @@ The server SHALL resize PTYs only when the session has settled: 100 ms have pass
 #### Scenario: Floating window takes its box size
 - **WHEN** the screen area is 80×24, a shown floating window has width 1/3 and `rows` 12, and its height is grown
 - **THEN** once the session settles, its PTY becomes 24 columns by 12 rows
+
+#### Scenario: Bare client sizes its window
+- **WHEN** a client with an 80×24 terminal and no bar shows window 1 in a column of width 1/2, and a bare client with a 120×40 terminal shows window 1
+- **THEN** once the session settles, window 1's PTY is 120 columns by 40 rows
+- **AND** the first client draws window 1's top-left 38 columns by 22 rows in its tile
+
+#### Scenario: Latest bare client wins
+- **WHEN** two bare clients show window 1, the first with a 120×40 terminal, and the second attaches with a 100×30 terminal
+- **THEN** once the session settles, window 1's PTY is 100 columns by 30 rows
+
+#### Scenario: Offscreen window shown by a bare client
+- **WHEN** a client views a band whose window C is offscreen, and a bare client with a 90×25 terminal shows C
+- **THEN** once the session settles, C's PTY is 90 columns by 25 rows
 
 ### Requirement: Drawn windows
 An open window action MAY name plugin content and a request number instead of a program. The server SHALL then place a **drawn window**: a window with no program and no PTY, owned by the client that asked for it. Its screen SHALL start blank, at the terminal size the layout gives it. The server SHALL send the owning client, after the layout that holds the window and before any focus message for it, an opened message naming the request number and the window. When the server ignores the action, it SHALL send the owning client an opened message naming the request number and no window.
