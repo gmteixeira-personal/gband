@@ -34,7 +34,7 @@ use gband_core::action::{Action, ClientAction, SessionCommand};
 use gband_core::geometry::{CellSize, Size, WindowBox, placed};
 use gband_core::input::Key;
 use gband_core::layout::{
-    BandId, FloatingWindow, Layout, LayoutOptions, Program, Proportion, SessionAction, WindowId,
+    BandId, FloatingWindow, Launch, Layout, LayoutOptions, Proportion, SessionAction, WindowId,
 };
 use gband_core::names::shown_names;
 use gband_core::terminal_input::{Decoder, TerminalInput};
@@ -1762,7 +1762,7 @@ impl Controls {
     ) -> (Result<Vec<Value>, String>, Vec<Step>) {
         let mut answer = Err("the chunk did not run".to_owned());
         let steps = self.react(display, Vec::new(), |controls, display, steps| {
-            let (result, outcome) = controls.runtime.eval(source, args);
+            let (result, outcome) = controls.runtime.eval(source, args, None);
             answer = result;
             controls.apply(display, outcome, steps);
         });
@@ -2012,7 +2012,7 @@ impl Controls {
         for entry in outcome.dispatched {
             match entry {
                 Dispatch::Action(action) => self.run_action(display, action, steps),
-                Dispatch::Spawn(program) => steps.push(spawn(display, program)),
+                Dispatch::Spawn(launch) => steps.push(spawn(display, launch)),
                 Dispatch::Enter(table) => self.leader.enter(table),
                 Dispatch::Session(SessionAction::ToggleFloating {
                     window,
@@ -2100,14 +2100,14 @@ fn plugin_window_step(display: &mut Display, request: PluginWindowRequest) -> St
     }
 }
 
-fn spawn(display: &mut Display, program: Option<Program>) -> Step {
+fn spawn(display: &mut Display, launch: Launch) -> Step {
     let open = display
         .view
         .as_ref()
         .and_then(|view| view.resolve(SessionCommand::OpenWindow));
     match open {
         Some(SessionAction::OpenWindow { band, after, .. }) => Step::Send(ClientMessage::Action(
-            SessionAction::open(band, after, program),
+            SessionAction::open(band, after, launch),
         )),
         _ => Step::Nothing,
     }

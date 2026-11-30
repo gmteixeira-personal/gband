@@ -57,9 +57,9 @@ A spawn opens its window when called. Actions queued earlier in the same callbac
 
 `cwd` must be absolute. A relative path would resolve against the server's or the session's directory, which the caller cannot see from another machine with `-r`.
 
-### Protocol version 19
+### Protocol version 21
 
-The open window action's encoding changes, so `PROTOCOL_VERSION` rises to 19. The `ControlRequest`, `Operation` and answer encodings do not change: the eval's session already travels in the control request.
+The open window action's encoding changes, so `PROTOCOL_VERSION` rises to 21. The `ControlRequest`, `Operation` and answer encodings do not change: the eval's session already travels in the control request.
 
 ## Risks / Trade-offs
 

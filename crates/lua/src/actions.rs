@@ -368,7 +368,7 @@ fn session_target(name: &str, command: SessionCommand, target: &Value) -> Result
             width: None,
             floating,
             focus: false,
-            content: WindowContent::Program(program),
+            content: WindowContent::Program(program.into()),
         }
     } else if command == SessionCommand::ToggleFloating {
         let window = WindowId(number("window", true)?.expect("required"));

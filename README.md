@@ -293,6 +293,16 @@ Four subcommands talk to a running server, so a person or a coding agent in a te
 - `gband cmd <name> ['<json>']` runs a command registered with `gband.cmd` in one client, with its arguments as JSON, and prints its result.
 
 `eval` and `cmd` run in the client you typed in last, or the one attached last when none has; `--client <n>` picks client `n`, and `--on-server` runs in the server instead, a server command for `cmd`.
+
+`gband eval --on-server` runs even when no client is attached, and even when the session does not exist yet, so a program can open agent windows on its own.
+The server's `gband.spawn` opens a window there and returns its number, creating the session when needed:
+
+```sh
+$ gband eval --on-server -s cards 'return gband.spawn({ cmd = { "claude", "--session-id", ... }, cwd = "/src/wt-a" })' 0b6f2c1e-6c55-4b8e-9a43-55b1d8f2e7aa
+2
+```
+
+The window runs `claude --session-id 0b6f2c1e-...` in `/src/wt-a`, and `2` is the number `gband events` and `gband attach --bare --window 2 -s cards` use for it.
 `gband reload` and `gband errors` print one line per process: `server` or `client <n>`, a tab, the load number, a tab, then `ok`, `error` and the message, or one error.
 `--json` prints one JSON document instead, which a program reads more easily:
 
@@ -599,6 +609,7 @@ A function bound to a mouse name can return `false` to pass the press or wheel s
 
 `gband.spawn { cmd = ... }` takes a command line as a string, which your shell runs, or a list of a program and its arguments.
 Without `cmd`, it opens your shell.
+`cwd = "/src/wt-a"` starts the program in that directory, and `env = { CARD = "a1" }` sets variables for it.
 
 The actions in `gband.action`:
 

@@ -404,6 +404,45 @@ fn spawn_a_command_line_sends_open_window_with_the_program() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_in_a_directory_with_variables() {
+    let scratch = Scratch::new("spawn-cwd-env");
+    let directory = scratch.0.join("worktree");
+    fs::create_dir_all(&directory).unwrap();
+    let config = scratch
+        .load(&format!(
+            "gband.bind('alt+n', function() gband.spawn({{ cmd = 'pwd; echo $CARD; sleep 5', cwd = '{}', env = {{ CARD = 'a1' }} }}) end)",
+            directory.display()
+        ))
+        .unwrap();
+    let server = TestServer::start("client-spawn-cwd-env", &["/bin/sh"]).await;
+    let mut client = server.attach(80, 24).await;
+    let first = client.first();
+    let mut display = Display::new(Size::new(80, 24), Animations::Off);
+    display.apply(ServerMessage::Layout {
+        cols: client.area.cols,
+        rows: client.area.rows,
+        layout: client.layout.clone(),
+    });
+    let mut controls = Controls::new(config, &mut display);
+    let steps = controls.press(&mut display, key("alt+n"));
+    let [Step::Send(message)] = steps.as_slice() else {
+        panic!("{steps:?}");
+    };
+    client.send(message).await;
+    client
+        .wait_until(|client| client.windows().len() == 2)
+        .await;
+    let spawned = *client
+        .windows()
+        .iter()
+        .find(|&&window| window != first)
+        .unwrap();
+    client
+        .wait_for_window_text(spawned, &format!("{}\na1", directory.display()))
+        .await;
+}
+
 #[test]
 fn error_in_a_binding_function_keeps_the_dispatched_actions() {
     let scratch = Scratch::new("error");

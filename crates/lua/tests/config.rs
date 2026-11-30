@@ -8,7 +8,7 @@ use gband_core::action::{Action, ClientAction, SessionCommand};
 use gband_core::input::{
     Key, KeyCode, Modifiers, MouseButton, MouseInput, MouseKey, WheelDirection,
 };
-use gband_core::layout::{Direction, Program, Proportion, Step, Vertical};
+use gband_core::layout::{Direction, Launch, Program, Proportion, Step, Vertical};
 use gband_core::view::{CenterFocusedColumn, ViewAction};
 use gband_lua::{
     ACTIONS, Binding, CallbackId, Chord, Config, ConfigError, DEFAULTS, Dispatch, Options,
@@ -1354,7 +1354,8 @@ fn spawn_programs() {
         "spawn",
         "gband.bind('alt+n', function() gband.spawn({ cmd = 'fish' }) end)\n\
          gband.bind('alt+t', function() gband.spawn({ cmd = { 'htop', '-d', '10' } }) end)\n\
-         gband.bind('alt+s', function() gband.spawn({}) end)",
+         gband.bind('alt+s', function() gband.spawn({}) end)\n\
+         gband.bind('alt+d', function() gband.spawn({ cmd = 'pwd; echo $CARD; sleep 5', cwd = '/tmp', env = { CARD = 'a1', BOARD = 'b' } }) end)",
     );
     let spawned = |name: &str| {
         let outcome = config.runtime.call(function_of(&config, direct(name)));
@@ -1363,29 +1364,58 @@ fn spawn_programs() {
     };
     assert_eq!(
         spawned("alt+n"),
-        [Dispatch::Spawn(Some(Program::CommandLine(
-            "fish".to_owned()
-        )))]
+        [Dispatch::Spawn(
+            Some(Program::CommandLine("fish".to_owned())).into()
+        )]
     );
     assert_eq!(
         spawned("alt+t"),
-        [Dispatch::Spawn(Some(Program::Argv(vec![
-            "htop".to_owned(),
-            "-d".to_owned(),
-            "10".to_owned()
-        ])))]
+        [Dispatch::Spawn(
+            Some(Program::Argv(vec![
+                "htop".to_owned(),
+                "-d".to_owned(),
+                "10".to_owned()
+            ]))
+            .into()
+        )]
     );
-    assert_eq!(spawned("alt+s"), [Dispatch::Spawn(None)]);
+    assert_eq!(spawned("alt+s"), [Dispatch::Spawn(Launch::default())]);
+    assert_eq!(
+        spawned("alt+d"),
+        [Dispatch::Spawn(Launch {
+            program: Some(Program::CommandLine("pwd; echo $CARD; sleep 5".to_owned())),
+            cwd: Some("/tmp".into()),
+            env: vec![
+                ("BOARD".to_owned(), "b".to_owned()),
+                ("CARD".to_owned(), "a1".to_owned()),
+            ],
+        })]
+    );
 }
 
 #[test]
 fn invalid_spawn_requests_fail() {
-    for (index, request) in [
-        "{ cmd = 5 }",
-        "{ cmd = {} }",
-        "{ cmd = { 'a', 5 } }",
-        "{ cmd = 'a', cwd = '/' }",
-        "'fish'",
+    for (index, (request, message)) in [
+        ("{ cmd = 5 }", "`cmd`"),
+        ("{ cmd = {} }", "`cmd`"),
+        ("{ cmd = { 'a', 5 } }", "`cmd`"),
+        ("{ cmd = 'a', width = 1/2 }", "`width`"),
+        ("'fish'", "table"),
+        ("{ cmd = 'fish', cwd = 'src' }", "`cwd`"),
+        ("{ cmd = 'fish', cwd = '' }", "`cwd`"),
+        ("{ cmd = 'fish', cwd = 5 }", "`cwd`"),
+        ("{ cmd = 'fish', env = 'CARD=a1' }", "`env`"),
+        (
+            "{ cmd = 'fish', env = { CARD = 1 } }",
+            "`env` value of `CARD`",
+        ),
+        ("{ cmd = 'fish', env = { ['A=B'] = 'x' } }", "`A=B`"),
+        ("{ cmd = 'fish', env = { [''] = 'x' } }", "`env` keys"),
+        ("{ cmd = 'fish', env = { 'x' } }", "`env` keys"),
+        (
+            "{ cmd = 'fish', env = { CARD = 'a\\0b' } }",
+            "`env` value of `CARD`",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -1397,7 +1427,7 @@ fn invalid_spawn_requests_fail() {
         let config = result.unwrap();
         let outcome = config.runtime.call(function_of(&config, direct("alt+n")));
         assert!(outcome.dispatched.is_empty(), "{request}");
-        assert_failure_at(&outcome.errors[0], &path, 2, "");
+        assert_failure_at(&outcome.errors[0], &path, 2, message);
     }
 }
 

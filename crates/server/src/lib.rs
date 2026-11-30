@@ -109,6 +109,7 @@ pub async fn run_with_events(
         None => None,
     };
     let (requests_tx, mut requests) = mpsc::unbounded_channel();
+    hub.set_registry(requests_tx.clone());
     let mut registry = Registry::new(
         config.program,
         socket.clone(),
@@ -121,7 +122,12 @@ pub async fn run_with_events(
             taps: Arc::clone(&taps),
         },
     );
-    registry.create(config.session, config.cwd, config.area)?;
+    registry.create(
+        config.session,
+        config.cwd,
+        config.area,
+        &gband_core::layout::Launch::default(),
+    )?;
     let listener = bind(&socket)?;
     tracing::info!("listening");
 

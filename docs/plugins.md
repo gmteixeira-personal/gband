@@ -139,10 +139,10 @@ user/server.lua:3: `gband.keymap` is a client API; this is the server
 
 | only the client | only the server |
 |---|---|
-| `bind`, `unbind`, `spawn`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `window`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core` | `sessions`, `session` |
+| `bind`, `unbind`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `window`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core` | `sessions`, `session` |
 
-Every other field exists on both sides: `on`, `augroup`, `emit`, `cmd`, `opt`, `set`, `plugin`, `plugins`, `runtimepath`, `config_dir`, `side`, `api_version`, `window_state` and `action`.
-`emit`, `window_state`, `action` and the events differ between the sides, as their sections describe.
+Every other field exists on both sides: `on`, `augroup`, `emit`, `cmd`, `opt`, `set`, `plugin`, `plugins`, `runtimepath`, `config_dir`, `side`, `api_version`, `window_state`, `action` and `spawn`.
+`emit`, `window_state`, `action`, `spawn` and the events differ between the sides, as their sections describe.
 A test file's `gband` holds only `side`, `api_version` and `core`, whose fields are the test primitives [Testing a plugin](testing.md#test-primitives-gbandcore) describes.
 Reading any other field names the sides that provide it, such as ``tests/a_spec.lua:4: `gband.opt` is a client and server API; this is the test side``, and so does reading a client primitive such as `gband.core.owner` there.
 In the server, `gband.action` holds the session actions only; reading a view or client action, such as `gband.action.focus_column_left`, is the same kind of error.
@@ -740,7 +740,7 @@ end)
 ```
 
 `send_prefix` takes `window` and sends the prefix key to it.
-`gband.spawn` takes `band` and `after` beside `cmd`.
+`gband.spawn` takes `band` and `after` beside `cmd`; see [Opening programs](#opening-programs-gbandspawn).
 
 `drag_resize_window` takes `edges`, a list of the edges the drag moves: `"left"`, `"right"`, `"top"` and `"bottom"`, in any order.
 The list names one edge or two, and never both of a pair: not `left` with `right`, and not `top` with `bottom`.
@@ -763,6 +763,41 @@ gband.keymap.set("prefix", "N", function()
   local view = gband.view()
   gband.action.open_window({ band = view.band })
 end, { desc = "open a window as the band's first column" })
+```
+
+## Opening programs: `gband.spawn`
+
+`gband.spawn` opens a window running `cmd`: a string is a command line your shell runs, a list is a program and its arguments, and no `cmd` opens your shell.
+It also takes `band` and `after`, as the `open_window` target does, and two fields that say how the program starts:
+
+- `cwd`, an absolute path, is the program's working directory, in place of the session's.
+- `env`, a table of variable names to strings, is set over the server's environment. `TERM`, `COLORTERM`, `GBAND`, `GBAND_SESSION` and `GBAND_WINDOW` keep gband's values.
+
+```lua
+gband.keymap.set("prefix", "C", function()
+  gband.spawn({ cmd = { "claude" }, cwd = "/tmp", env = { CARD = "a1" } })
+end, { desc = "open claude in /tmp with CARD set" })
+```
+
+A `cwd` that is not an absolute path, an `env` key that is empty or holds `=`, an `env` value that is not a string, and any other field are errors at the line of the call.
+
+In the client, `gband.spawn` dispatches like an action, focuses the new window and returns nothing.
+
+In the server, it also takes `session`, the session to open in, and opens the window before it returns the window's number.
+It tells no client to focus.
+Without `band`, the window opens in the session's first band; without `after`, its column becomes the band's last.
+A `band` or `after` the session does not hold, a program that cannot start and a `cwd` that is not a directory are errors at the line of the call, and the layout stays as it was.
+Actions the same callback dispatched earlier still run after it returns, so the spawned window is already in the layout when they run.
+
+When the server hosts no session named `session`, `gband.spawn` creates it, with the program as its first window and `cwd` as its working directory, and returns 1.
+`band` and `after` are errors then, and so is a program that cannot start, which leaves no session behind.
+
+`session` is required everywhere in the server except in a chunk that `gband eval --on-server` runs, where it defaults to the session of the command line.
+That chunk runs even when the server hosts no such session, so it can create one:
+
+```sh
+$ gband eval --on-server -s cards 'return gband.spawn({ cmd = { "claude", "--session-id", ... }, cwd = "/src/wt-a" })' 0b6f
+1
 ```
 
 ## Windows and bands: `gband.window`, `gband.band`

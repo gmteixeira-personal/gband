@@ -629,3 +629,108 @@ fn no_client_to_choose() {
     assert!(stderr.contains("has no client"), "{stderr}");
     stop(&env, &mut server);
 }
+
+#[test]
+fn no_such_session_for_the_servers_eval() {
+    let env = TestEnv::new("control-eval-absent");
+    let mut server = env.start_server("/bin/sh");
+    let output = gband(&env, &["eval", "--on-server", "-s", "absent", "return 1"]);
+    assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+    assert_eq!(stdout(&output), "1\n");
+    let output = gband(&env, &["eval", "-s", "absent", "return 1"]);
+    assert_eq!(output.status.code(), Some(1), "{}", report(&output));
+    assert!(stderr(&output).contains("absent"), "{}", report(&output));
+    stop(&env, &mut server);
+}
+
+#[test]
+fn spawn_with_no_client_attached() {
+    let env = TestEnv::new("control-spawn");
+    let mut server = env.start_server("/bin/sh");
+    let worktree = out_file(&env, "wt-a");
+    fs::create_dir(&worktree).unwrap();
+    let spawned = out_file(&env, "spawned");
+    let chunk = format!(
+        "return gband.spawn({{ cmd = {{ 'sh', '-c', 'pwd > {0}.part; echo \"$@\" >> {0}.part; mv {0}.part {0}; sleep 60', 'claude', '--session-id', ... }}, cwd = '{1}' }})",
+        spawned.display(),
+        worktree.display()
+    );
+    let output = gband(
+        &env,
+        &["eval", "--on-server", "-s", "default", &chunk, "0b6f"],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+    assert_eq!(stdout(&output), "2\n");
+    wait_until(|| spawned.exists(), "the spawned program's report");
+    assert_eq!(
+        fs::read_to_string(&spawned).unwrap(),
+        format!("{}\n--session-id 0b6f\n", worktree.display())
+    );
+    stop(&env, &mut server);
+}
+
+#[test]
+fn spawn_creates_the_session() {
+    let env = TestEnv::new("control-spawn-new");
+    let mut server = env.start_server("/bin/sh");
+    let output = gband(
+        &env,
+        &[
+            "eval",
+            "--on-server",
+            "-s",
+            "cards",
+            "return gband.spawn({ cmd = { 'sleep', '60' } })",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+    assert_eq!(stdout(&output), "1\n");
+    let output = gband(&env, &["list-sessions"]);
+    let listed = stdout(&output);
+    let names: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert!(names.contains(&"cards"), "{listed}");
+    assert!(names.contains(&"default"), "{listed}");
+    stop(&env, &mut server);
+}
+
+#[test]
+fn spawn_as_json() {
+    let env = TestEnv::new("control-spawn-json");
+    let mut server = env.start_server("/bin/sh");
+    let output = gband(
+        &env,
+        &[
+            "eval",
+            "--on-server",
+            "--json",
+            "-s",
+            "default",
+            "return gband.spawn({})",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+    assert_eq!(stdout(&output), "[2]\n");
+    stop(&env, &mut server);
+}
+
+#[test]
+fn spawn_that_cannot_start() {
+    let env = TestEnv::new("control-spawn-missing");
+    let mut server = env.start_server("/bin/sh");
+    let output = gband(
+        &env,
+        &[
+            "eval",
+            "--on-server",
+            "return gband.spawn({ cmd = { '/nonexistent' } })",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", report(&output));
+    let stderr = stderr(&output);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("/nonexistent"), "{stderr}");
+    stop(&env, &mut server);
+}

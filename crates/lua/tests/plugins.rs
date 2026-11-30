@@ -336,6 +336,20 @@ fn client_api_in_the_server() {
 }
 
 #[test]
+fn spawn_in_the_server() {
+    let scratch = Scratch::new("spawn-in-the-server");
+    scratch.plugin("cards", &manifest("cards"));
+    scratch.plugin_file(
+        "cards",
+        "server.lua",
+        "local a = 1\nspawn_kind = type(gband.spawn)",
+    );
+    let config = scratch.loaded_server();
+    assert!(config.errors.is_empty(), "{:?}", config.errors);
+    assert_eq!(global::<String>(&config, "spawn_kind"), "function");
+}
+
+#[test]
 fn bars_in_the_server() {
     for field in ["bar", "errors"] {
         let scratch = Scratch::new(&format!("{field}-in-the-server"));
@@ -462,6 +476,7 @@ fn every_field_belongs_to_one_side() {
         "api_version",
         "window_state",
         "action",
+        "spawn",
     ];
     let list = |names: &[&str]| {
         names
@@ -811,8 +826,12 @@ gband.keymap.set('prefix', 'g', gband.action['hello.greet'], { desc = 'Greet' })
     };
     let outcome = config.runtime.call(greet);
     clean(&outcome);
-    let [Dispatch::Spawn(Some(gband_core::layout::Program::Argv(argv)))] =
-        outcome.dispatched.as_slice()
+    let [
+        Dispatch::Spawn(gband_core::layout::Launch {
+            program: Some(gband_core::layout::Program::Argv(argv)),
+            ..
+        }),
+    ] = outcome.dispatched.as_slice()
     else {
         panic!("{:?}", outcome.dispatched);
     };
@@ -1011,28 +1030,31 @@ fn chunks_answer_with_plain_data() {
     let (answer, outcome) = config.runtime.eval(
         "return gband.side, select('#', ...)",
         &[Data::Int(1), Data::Int(2)],
+        None,
     );
     assert_eq!(
         answer,
         Ok(vec![Data::Bytes(b"client".to_vec()), Data::Int(2)])
     );
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
-    let (answer, outcome) = config.runtime.eval("error('boom')", &[]);
+    let (answer, outcome) = config.runtime.eval("error('boom')", &[], None);
     assert!(answer.unwrap_err().contains("boom"));
     assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
-    let (answer, _) = config.runtime.eval("return function() end", &[]);
+    let (answer, _) = config.runtime.eval("return function() end", &[], None);
     assert!(
         answer.as_ref().unwrap_err().contains("not plain data"),
         "{answer:?}"
     );
-    let (answer, _) = config.runtime.eval("while true do end", &[]);
+    let (answer, _) = config.runtime.eval("while true do end", &[], None);
     assert!(
         answer.as_ref().unwrap_err().contains("instruction limit"),
         "{answer:?}"
     );
-    let (answer, _) = config.runtime.eval("return (", &[]);
+    let (answer, _) = config.runtime.eval("return (", &[], None);
     assert!(answer.is_err(), "{answer:?}");
-    let (_, outcome) = config.runtime.eval("gband.action.focus_column_left()", &[]);
+    let (_, outcome) = config
+        .runtime
+        .eval("gband.action.focus_column_left()", &[], None);
     assert_eq!(outcome.dispatched.len(), 1, "{:?}", outcome.dispatched);
 }
 

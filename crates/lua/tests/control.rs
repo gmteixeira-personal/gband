@@ -7,8 +7,8 @@ use gband_core::action::{Action, ClientAction, Edges, SessionCommand};
 use gband_core::geometry::Size;
 use gband_core::input::{Key, KeyCode, Modifiers};
 use gband_core::layout::{
-    BandId, Direction, Layout, LayoutOptions, Program, Proportion, SessionAction, Step, Vertical,
-    Weight, WindowContent, WindowHeight, WindowId,
+    BandId, Direction, Launch, Layout, LayoutOptions, Program, Proportion, SessionAction, Step,
+    Vertical, Weight, WindowContent, WindowHeight, WindowId,
 };
 use gband_core::view::ViewAction;
 use gband_lua::{
@@ -263,7 +263,7 @@ fn open_a_floating_window() {
             width: None,
             floating: true,
             focus: true,
-            content: WindowContent::Program(None),
+            content: WindowContent::Program(Launch::default()),
         })
     };
     assert_eq!(
@@ -1219,7 +1219,7 @@ fn spawn_after_a_named_window() {
             width: None,
             floating: false,
             focus: true,
-            content: WindowContent::Program(Some(Program::CommandLine("fish".to_owned()))),
+            content: WindowContent::Program(Some(Program::CommandLine("fish".to_owned())).into()),
         })]
     );
 }

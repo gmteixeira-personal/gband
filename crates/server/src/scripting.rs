@@ -46,6 +46,7 @@ pub(crate) enum Input {
     Eval {
         source: String,
         args: Vec<Value>,
+        session: Option<SessionName>,
         reply: oneshot::Sender<Result<Vec<Value>, String>>,
     },
     Barrier(oneshot::Sender<()>),
@@ -188,10 +189,12 @@ impl Taps {
         &self,
         source: String,
         args: Vec<Value>,
+        session: Option<SessionName>,
     ) -> Result<Vec<Value>, String> {
         self.ask(|reply| Input::Eval {
             source,
             args,
+            session,
             reply,
         })
         .await
@@ -509,9 +512,11 @@ impl Worker {
             Input::Eval {
                 source,
                 args,
+                session,
                 reply,
             } => {
-                let (answer, outcome) = self.config.runtime.eval(&source, &args);
+                let session = session.as_ref().map(SessionName::as_str);
+                let (answer, outcome) = self.config.runtime.eval(&source, &args, session);
                 self.apply(outcome);
                 let _ = reply.send(answer);
             }
