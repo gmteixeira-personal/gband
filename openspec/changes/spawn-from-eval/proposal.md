@@ -10,7 +10,7 @@ An external program, such as a web board of Claude Code cards, needs to open a g
 - Without `band`, server `gband.spawn` opens in the session's first band. Without `after`, the new column becomes the band's last column. It tells no client to focus.
 - `gband eval --on-server` runs its chunk when the server hosts no session of the resolved name, where it now fails with status 1. `gband eval` without `--on-server`, and `gband cmd`, keep that failure.
 - Client and server `gband.spawn` take `cwd`, an absolute directory path, and `env`, a table of variable names to string values. The window's program starts in `cwd`, with `env` added over the server's environment. gband's own variables (`TERM`, `COLORTERM`, `GBAND`, `GBAND_SESSION`, `GBAND_WINDOW`) still win.
-- The open window action on the wire carries the working directory and the environment. **BREAKING**: the protocol version rises from 18 to 19, so a client and a server of different builds refuse each other, as every earlier bump did.
+- The open window action on the wire carries the working directory and the environment. **BREAKING**: the protocol version rises from 20 to 21, so a client and a server of different builds refuse each other, as every earlier bump did.
 - `spawn` leaves the side guard's list of client-only fields.
 
 ## Capabilities
@@ -25,13 +25,13 @@ None.
 - `server-runtime`: new requirement "Server spawn" for `gband.spawn` in the server, its return value, its defaults and the session it creates.
 - `session-server`: "Window program" starts a window in the working directory and with the environment its open window action names, and lets a spawned session's first window run the spawned program.
 - `remote-control`: "Control subcommands" and "Eval subcommand" let `gband eval --on-server` run for an absent session, and name the session a chunk's `gband.spawn` defaults to.
-- `wire-protocol`: "Handshake" raises the version to 19. "Client messages" adds the working directory and environment to open window. "Requests" answers an eval control request whose target is the server for an absent session, and carries the session to the chunk.
+- `wire-protocol`: "Handshake" raises the version to 21. "Client messages" adds the working directory and environment to open window. "Requests" answers an eval control request whose target is the server for an absent session, and carries the session to the chunk.
 - `plugins`: "Side guard" removes `spawn` from the client-only fields.
 
 ## Impact
 
 - `crates/core/src/layout.rs`: the program content of `WindowContent` gains a working directory and environment entries.
-- `crates/protocol/src/message.rs`: `PROTOCOL_VERSION` 19.
+- `crates/protocol/src/message.rs`: `PROTOCOL_VERSION` 21.
 - `crates/lua/src/api.rs`, `crates/lua/src/server.rs`, `crates/lua/src/sides.rs`, `crates/lua/src/runtime.rs`: the `cwd` and `env` fields, the server `gband.spawn`, the side lists, and the eval's default session.
 - `crates/lua/src/runtime/meta/gband.lua`: the `gband.spawn` type for both sides.
 - `crates/server/src/scripting.rs`, `crates/server/src/hub.rs`, `crates/server/src/registry.rs`, `crates/server/src/session.rs`, `crates/server/src/window.rs`, `crates/server/src/connection.rs`, `crates/server/src/lib.rs`: the synchronous open, the session creation, the working directory and environment of the PTY, and the absent-session eval.

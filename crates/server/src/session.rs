@@ -8,7 +8,8 @@ use std::time::{Duration, Instant as StdInstant};
 use anyhow::{Result, bail};
 use gband_core::geometry::{CellSize, Size, boxes, tiles};
 use gband_core::layout::{
-    BandId, Layout, LayoutOptions, Program, Proportion, SessionAction, WindowContent, WindowId,
+    BandId, Launch, Layout, LayoutOptions, Place, Program, Proportion, SessionAction,
+    WindowContent, WindowId,
 };
 use gband_protocol::{ServerMessage, SessionName, Value, WatchedWindow};
 use portable_pty::{ChildKiller, ExitStatus};
@@ -82,6 +83,12 @@ pub enum Command {
     Watch {
         hub: Arc<Hub>,
         reply: oneshot::Sender<Watched>,
+    },
+    Spawn {
+        band: Option<BandId>,
+        after: Option<WindowId>,
+        launch: Launch,
+        reply: oneshot::Sender<Result<WindowId, String>>,
     },
     CloseAll,
     Barrier(oneshot::Sender<()>),
@@ -253,7 +260,11 @@ struct BareClient {
 }
 
 impl Session {
-    pub fn start(config: SessionConfig, exits: mpsc::UnboundedSender<WindowExit>) -> Result<Self> {
+    pub fn start(
+        config: SessionConfig,
+        first: &Launch,
+        exits: mpsc::UnboundedSender<WindowExit>,
+    ) -> Result<Self> {
         let area = config.area;
         let mut session = Self {
             config,
@@ -284,7 +295,7 @@ impl Session {
             width: None,
             floating: false,
         };
-        session.open(placement, None)?;
+        session.open(placement, first)?;
         session.publish();
         Ok(session)
     }
@@ -385,6 +396,14 @@ impl Session {
             }
             Command::Watch { hub, reply } => {
                 let _ = reply.send(self.watch(&hub));
+            }
+            Command::Spawn {
+                band,
+                after,
+                launch,
+                reply,
+            } => {
+                let _ = reply.send(self.spawn(band, after, &launch));
             }
             Command::CloseAll => self.terminate(),
             Command::Barrier(reached) => {
@@ -645,7 +664,7 @@ impl Session {
                     floating,
                 };
                 let opened = match content {
-                    WindowContent::Program(ref program) => self.open(placement, program.as_ref()),
+                    WindowContent::Program(ref launch) => self.open(placement, launch),
                     WindowContent::Plugin { .. } => Ok(self.open_plugin(client, placement)),
                 };
                 if let Ok(Some(_)) = opened {
@@ -677,6 +696,64 @@ impl Session {
                 }
             }
         }
+    }
+
+    fn spawn(
+        &mut self,
+        band: Option<BandId>,
+        after: Option<WindowId>,
+        launch: &Launch,
+    ) -> Result<WindowId, String> {
+        let (band, after) = self.spawn_target(band, after)?;
+        let placement = Placement {
+            band,
+            after,
+            width: None,
+            floating: false,
+        };
+        match self.open(placement, launch) {
+            Ok(Some(window)) => {
+                self.publish();
+                Ok(window)
+            }
+            Ok(None) => Err(format!("band {band} cannot open a window")),
+            Err(error) => Err(format!("{error:#}")),
+        }
+    }
+
+    fn spawn_target(
+        &self,
+        band: Option<BandId>,
+        after: Option<WindowId>,
+    ) -> Result<(BandId, Option<WindowId>), String> {
+        let session = &self.config.name;
+        let holding = match after {
+            None => None,
+            Some(after) => match self.layout.place(after) {
+                Some(Place::Tiled(location)) => Some(self.layout.bands()[location.band].id),
+                Some(Place::Floating { .. }) => {
+                    return Err(format!("`after`: window {after} is not a tiled window"));
+                }
+                None => return Err(format!("`after`: {session} holds no window {after}")),
+            },
+        };
+        let band = match band {
+            Some(band) if self.layout.band(band).is_none() => {
+                return Err(format!("`band`: {session} holds no band {band}"));
+            }
+            Some(band) => band,
+            None => holding.unwrap_or(self.layout.bands()[0].id),
+        };
+        if let (Some(after), Some(holding)) = (after, holding)
+            && holding != band
+        {
+            return Err(format!("`after`: window {after} is not in band {band}"));
+        }
+        let last = || {
+            let columns = &self.layout.band(band)?.columns;
+            columns.last().map(|column| column.windows[0])
+        };
+        Ok((band, after.or_else(last)))
     }
 
     fn placeable(&self, placement: &Placement) -> bool {
@@ -721,15 +798,16 @@ impl Session {
         Some(id)
     }
 
-    fn open(
-        &mut self,
-        placement: Placement,
-        program: Option<&Program>,
-    ) -> Result<Option<WindowId>> {
+    fn open(&mut self, placement: Placement, launch: &Launch) -> Result<Option<WindowId>> {
         if !self.placeable(&placement) {
             return Ok(None);
         }
-        let argv = match program {
+        if let Some(cwd) = &launch.cwd
+            && !cwd.is_dir()
+        {
+            bail!("{} is not a directory", cwd.display());
+        }
+        let argv = match &launch.program {
             None => self.config.program.clone(),
             Some(Program::CommandLine(line)) => {
                 vec![crate::user_shell(), "-c".into(), line.into()]
@@ -742,7 +820,8 @@ impl Session {
         let request = SpawnRequest {
             id,
             program: &argv,
-            cwd: &self.config.cwd,
+            cwd: launch.cwd.as_deref().unwrap_or(&self.config.cwd),
+            env: &launch.env,
             socket: &self.config.socket,
             session: &self.config.name,
             size,

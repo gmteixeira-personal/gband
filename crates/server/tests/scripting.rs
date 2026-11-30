@@ -1056,3 +1056,234 @@ async fn focus_outside_the_session_ignored() {
     client.pump(Duration::from_millis(300)).await;
     assert_eq!(agent_state(&client, agent).as_deref(), Some("done"));
 }
+
+const SPAWN: &str = "gband.cmd.register('spawn', function(args)
+  return gband.spawn(args)
+end)
+gband.cmd.register('close_then_spawn', function(args, ctx)
+  gband.action.close_window({ session = ctx.session, window = args.window })
+  return gband.spawn({ session = ctx.session })
+end)
+gband.on('SessionCreated', function(ev)
+  created = ev.session
+end)";
+
+fn table(fields: &[(&str, Value)]) -> Value {
+    Value::Table(
+        fields
+            .iter()
+            .map(|(name, value)| (DataKey::string(*name), value.clone()))
+            .collect(),
+    )
+}
+
+fn strings(items: &[&str]) -> Value {
+    Value::Table(
+        items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| (DataKey::Int(index as i64 + 1), text(item)))
+            .collect(),
+    )
+}
+
+fn columns(client: &TestClient) -> Vec<Vec<WindowId>> {
+    client.layout.bands()[0]
+        .columns
+        .iter()
+        .map(|column| column.windows.clone())
+        .collect()
+}
+
+async fn spawn_failure(client: &mut TestClient, call_number: u64, args: Value, mentions: &str) {
+    let before = client.layout.clone();
+    let result = call(client, call_number, "spawn", args).await;
+    let error = result.unwrap_err();
+    assert!(error.contains(mentions), "{error}");
+    client.pump(Duration::from_millis(300)).await;
+    assert_eq!(client.layout, before);
+}
+
+async fn session_names(scripted: &Scripted) -> Vec<String> {
+    scripted
+        .server
+        .list()
+        .await
+        .into_iter()
+        .map(|summary| summary.name.to_string())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_from_a_server_command() {
+    let scripted = start("lua-spawn", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    let args = table(&[
+        ("session", text("default")),
+        ("cmd", strings(&["sleep", "60"])),
+    ]);
+    assert_eq!(call(&mut client, 1, "spawn", args).await, Ok(Value::Int(2)));
+    client
+        .wait_until(|client| client.windows().len() == 2)
+        .await;
+    assert_eq!(columns(&client), [vec![first], vec![WindowId(2)]]);
+    client.pump(Duration::from_millis(300)).await;
+    assert!(client.focus.is_empty(), "{:?}", client.focus);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_appended_to_the_first_band() {
+    let scripted = start("lua-spawn-append", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    client.send(&ClientMessage::Focused(Some(first))).await;
+    let spawned = call(
+        &mut client,
+        1,
+        "spawn",
+        table(&[("session", text("default"))]),
+    )
+    .await;
+    assert_eq!(spawned, Ok(Value::Int(3)));
+    client
+        .wait_until(|client| client.windows().len() == 3)
+        .await;
+    assert_eq!(
+        columns(&client),
+        [vec![first], vec![second], vec![WindowId(3)]]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_after_a_named_window() {
+    let scripted = start("lua-spawn-after", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    let second = client.open_after(first).await;
+    let args = table(&[
+        ("session", text("default")),
+        ("after", Value::Int(i64::from(first.0))),
+    ]);
+    assert_eq!(call(&mut client, 1, "spawn", args).await, Ok(Value::Int(3)));
+    client
+        .wait_until(|client| client.windows().len() == 3)
+        .await;
+    assert_eq!(
+        columns(&client),
+        [vec![first], vec![WindowId(3)], vec![second]]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_in_an_absent_band() {
+    let scripted = start("lua-spawn-band", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[("session", text("default")), ("band", Value::Int(3))]);
+    spawn_failure(&mut client, 1, args, "`band`").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_before_a_queued_action() {
+    let scripted = start("lua-spawn-order", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    let args = table(&[("window", Value::Int(i64::from(first.0)))]);
+    assert_eq!(
+        call(&mut client, 1, "close_then_spawn", args).await,
+        Ok(Value::Int(2))
+    );
+    client
+        .wait_until(|client| client.windows() == [WindowId(2)])
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_of_a_program_that_cannot_start() {
+    let scripted = start("lua-spawn-missing", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[
+        ("session", text("default")),
+        ("cmd", strings(&["/nonexistent"])),
+    ]);
+    spawn_failure(&mut client, 1, args, "/nonexistent").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_in_a_directory_that_does_not_exist() {
+    let scripted = start("lua-spawn-no-dir", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[("session", text("default")), ("cwd", text("/no/such/dir"))]);
+    spawn_failure(&mut client, 1, args, "/no/such/dir").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn spawn_creates_a_session_for_an_agent() {
+    let scripted = start("lua-spawn-new", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[
+        ("session", text("cards")),
+        ("cmd", strings(&["sleep", "60"])),
+        ("cwd", text("/tmp")),
+    ]);
+    assert_eq!(call(&mut client, 1, "spawn", args).await, Ok(Value::Int(1)));
+    assert_eq!(
+        scripted.server.listed().await,
+        [("cards".to_owned(), 1, 0), ("default".to_owned(), 1, 1)]
+    );
+    let created = Operation::Eval {
+        source: "return created".to_owned(),
+        args: Vec::new(),
+    };
+    for _ in 0..50 {
+        if scripted.server_answer(created.clone()).await == Answer::Values(Ok(vec![text("cards")]))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("SessionCreated never ran for cards");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn window_of_a_new_session_starts_in_its_directory() {
+    let scripted = start("lua-spawn-new-dir", SPAWN).await;
+    let directory = scripted.server.runtime_dir.join("worktree");
+    fs::create_dir(&directory).unwrap();
+    let mut client = scripted.attach().await;
+    let args = table(&[
+        ("session", text("cards")),
+        ("cmd", text("pwd; sleep 5")),
+        ("cwd", text(&directory.to_string_lossy())),
+    ]);
+    assert_eq!(call(&mut client, 1, "spawn", args).await, Ok(Value::Int(1)));
+    let mut cards = scripted
+        .server
+        .attach_to("cards", Path::new("/"), 200, 24)
+        .await;
+    cards
+        .wait_for_window_text(WindowId(1), &directory.to_string_lossy())
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn placement_for_a_new_session() {
+    let scripted = start("lua-spawn-new-after", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[("session", text("cards")), ("after", Value::Int(1))]);
+    spawn_failure(&mut client, 1, args, "`after`").await;
+    assert_eq!(session_names(&scripted).await, ["default"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_session_whose_program_cannot_start() {
+    let scripted = start("lua-spawn-new-missing", SPAWN).await;
+    let mut client = scripted.attach().await;
+    let args = table(&[
+        ("session", text("cards")),
+        ("cmd", strings(&["/nonexistent"])),
+    ]);
+    spawn_failure(&mut client, 1, args, "/nonexistent").await;
+    assert_eq!(session_names(&scripted).await, ["default"]);
+}

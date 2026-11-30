@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -199,6 +200,22 @@ pub enum Program {
     Argv(Vec<String>),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Launch {
+    pub program: Option<Program>,
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+}
+
+impl From<Option<Program>> for Launch {
+    fn from(program: Option<Program>) -> Self {
+        Self {
+            program,
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Column {
     pub windows: Vec<WindowId>,
@@ -392,7 +409,7 @@ pub enum TargetPlace {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowContent {
-    Program(Option<Program>),
+    Program(Launch),
     Plugin { request: u32 },
 }
 
@@ -459,14 +476,14 @@ pub enum SessionAction {
 }
 
 impl SessionAction {
-    pub fn open(band: BandId, after: Option<WindowId>, program: Option<Program>) -> Self {
+    pub fn open(band: BandId, after: Option<WindowId>, launch: impl Into<Launch>) -> Self {
         Self::OpenWindow {
             band,
             after,
             width: None,
             floating: false,
             focus: true,
-            content: WindowContent::Program(program),
+            content: WindowContent::Program(launch.into()),
         }
     }
 }

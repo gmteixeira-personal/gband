@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gband_core::layout::WindowId;
-use gband_lua::server::{Host, SessionView};
+use gband_lua::server::{Host, SessionView, Spawn};
 use gband_protocol::{Answer, Operation, Requirement, ServerMessage, SessionName, Value};
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::channel::Settling;
 use crate::event::{Bus, Published, SessionEvent};
-use crate::registry::SessionHandle;
+use crate::registry::{Request, SessionHandle};
 
 pub const QUEUE_LIMIT: usize = 256;
 
@@ -45,6 +45,7 @@ struct Inner {
 #[derive(Default)]
 pub struct Hub {
     inner: Mutex<Inner>,
+    registry: OnceLock<mpsc::UnboundedSender<Request>>,
     pub settling: Settling,
 }
 
@@ -76,6 +77,10 @@ impl Inner {
 impl Hub {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().expect("hub lock")
+    }
+
+    pub fn set_registry(&self, registry: mpsc::UnboundedSender<Request>) {
+        let _ = self.registry.set(registry);
     }
 
     pub fn add_session(&self, handle: Arc<SessionHandle>) {
@@ -384,6 +389,35 @@ impl Host for HubHost {
             None => None,
         };
         self.0.emit(name, data, session);
+    }
+
+    fn spawn(&self, request: Spawn) -> Result<WindowId, String> {
+        let Spawn {
+            session,
+            band,
+            after,
+            launch,
+        } = request;
+        let name = session_name(&session)
+            .ok_or_else(|| format!("`session`: `{session}` is not a valid session name"))?;
+        let registry = self
+            .0
+            .registry
+            .get()
+            .ok_or("the server opens no sessions yet")?;
+        let (reply, answer) = oneshot::channel();
+        registry
+            .send(Request::Spawn {
+                name: name.clone(),
+                band,
+                after,
+                launch,
+                reply,
+            })
+            .map_err(|_| "the server is shutting down".to_owned())?;
+        answer
+            .blocking_recv()
+            .map_err(|_| format!("session {name} ended before the window opened"))?
     }
 }
 

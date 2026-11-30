@@ -2,7 +2,7 @@ use gband_core::action::{Action, ClientAction, Edges, SessionCommand, Steps};
 use gband_core::geometry::placed;
 use gband_core::input::{Key, KeyCode};
 use gband_core::layout::{
-    BandId, Place, Proportion, SessionAction, Weight, WindowContent, WindowHeight, WindowId,
+    BandId, Launch, Place, Proportion, SessionAction, Weight, WindowContent, WindowHeight, WindowId,
 };
 use gband_core::view::ViewAction;
 use mlua::{Lua, Table, Value};
@@ -157,7 +157,7 @@ fn open_window_target(lua: &Lua, target: &Table, name: &str) -> Result<Dispatch,
         width: None,
         floating: true,
         focus: true,
-        content: WindowContent::Program(None),
+        content: WindowContent::Program(Launch::default()),
     }))
 }
 

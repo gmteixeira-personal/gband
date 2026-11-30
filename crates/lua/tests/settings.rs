@@ -70,7 +70,7 @@ impl Settings {
     }
 
     fn run(&self, code: &str) -> Outcome {
-        let (answer, outcome) = self.config.runtime.eval(code, &[]);
+        let (answer, outcome) = self.config.runtime.eval(code, &[], None);
         answer.unwrap_or_else(|error| panic!("{error}"));
         outcome
     }

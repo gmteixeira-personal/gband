@@ -117,6 +117,40 @@ async fn control_request_for_an_absent_session() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn server_eval_for_an_absent_session() {
+    let loads = Arc::new(AtomicU64::new(0));
+    let server = start("control-absent-eval", &loads).await;
+    let eval = |source: &str| Operation::Eval {
+        source: source.to_owned(),
+        args: Vec::new(),
+    };
+    assert_eq!(
+        server
+            .control("absent", Target::Server, eval("return gband.side"))
+            .await,
+        ServerMessage::ControlResults(vec![Entry {
+            process: Process::Server,
+            answer: Some(Answer::Values(Ok(vec![gband_protocol::Value::string(
+                "server"
+            )]))),
+        }])
+    );
+    for target in [Target::All, Target::EveryClient, Target::Chosen] {
+        assert_eq!(
+            server.control("absent", target, eval("return 1")).await,
+            ServerMessage::NoSuchSession,
+            "{target:?}"
+        );
+    }
+    assert_eq!(
+        server
+            .control("absent", Target::Server, Operation::Errors)
+            .await,
+        ServerMessage::NoSuchSession
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn targets_with_no_client_give_no_entry() {
     let loads = Arc::new(AtomicU64::new(0));
     let server = start("control-none", &loads).await;

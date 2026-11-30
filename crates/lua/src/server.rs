@@ -2,11 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gband_core::geometry::{Size, placed};
-use gband_core::layout::{BandId, Layout, WindowId};
+use gband_core::layout::{BandId, Launch, Layout, WindowId};
 use gband_protocol::{Key, Value as Data};
 use mlua::{Function, Lua, MultiValue, Table, Value};
 
-use crate::api;
+use crate::Side;
+use crate::api::{self, SpawnFields};
 use crate::error::ConfigError;
 use crate::value;
 
@@ -32,7 +33,18 @@ pub trait Host: Send + Sync {
     fn window_state(&self, session: &str, window: WindowId) -> Option<BTreeMap<String, Data>>;
     fn set_window_state(&self, session: &str, window: WindowId, key: &str, value: Option<Data>);
     fn emit(&self, name: String, data: Data, session: Option<String>);
+    fn spawn(&self, request: Spawn) -> Result<WindowId, String>;
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spawn {
+    pub session: String,
+    pub band: Option<BandId>,
+    pub after: Option<WindowId>,
+    pub launch: Launch,
+}
+
+pub(crate) struct EvalSession(pub Option<String>);
 
 pub struct Caller {
     pub session: String,
@@ -190,6 +202,7 @@ pub(crate) fn install(lua: &Lua, gband: &Table) -> mlua::Result<()> {
     gband.set("sessions", lua.create_function(sessions)?)?;
     gband.set("session", lua.create_function(session)?)?;
     gband.set("window_state", lua.create_function(window_state)?)?;
+    gband.set("spawn", lua.create_function(spawn)?)?;
     Ok(())
 }
 
@@ -212,6 +225,54 @@ fn number(lua: &Lua, value: &Value, what: &str) -> mlua::Result<u32> {
         _ => None,
     }
     .ok_or_else(|| ConfigError::raise(lua, format!("{what} must be a window number")))
+}
+
+fn identifier(lua: &Lua, value: Value, field: &str) -> mlua::Result<Option<u32>> {
+    let number = match value {
+        Value::Nil => return Ok(None),
+        Value::Integer(number) => u32::try_from(number).ok(),
+        Value::Number(number) if number.fract() == 0.0 && number >= 0.0 => {
+            u32::try_from(number as i64).ok()
+        }
+        _ => None,
+    };
+    number.map(Some).ok_or_else(|| {
+        ConfigError::raise(lua, format!("`{field}` of gband.spawn must be a number"))
+    })
+}
+
+fn spawn(lua: &Lua, request: Value) -> mlua::Result<u32> {
+    let Value::Table(request) = request else {
+        return Err(ConfigError::raise(lua, "gband.spawn expects a table"));
+    };
+    if !api::in_callback(lua) {
+        return Err(api::outside_callback(lua, "gband.spawn"));
+    }
+    let SpawnFields {
+        session,
+        band,
+        after,
+        launch,
+    } = api::spawn_fields(lua, &request, Side::Server)?;
+    let session = match session {
+        Value::Nil => lua
+            .app_data_ref::<EvalSession>()
+            .and_then(|eval| eval.0.clone())
+            .ok_or_else(|| {
+                ConfigError::raise(lua, "gband.spawn needs `session`, the session to open in")
+            })?,
+        value => text(lua, &value, "`session` of gband.spawn")?,
+    };
+    let request = Spawn {
+        session,
+        band: identifier(lua, band, "band")?.map(BandId),
+        after: identifier(lua, after, "after")?.map(WindowId),
+        launch,
+    };
+    let host = host(lua).ok_or_else(|| ConfigError::raise(lua, "gband.spawn has no server"))?;
+    host.spawn(request)
+        .map(|window| window.0)
+        .map_err(|reason| ConfigError::raise(lua, reason))
 }
 
 fn sessions(lua: &Lua, (): ()) -> mlua::Result<Table> {

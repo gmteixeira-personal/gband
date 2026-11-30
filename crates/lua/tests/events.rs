@@ -256,9 +256,9 @@ gband.bind('alt+e', function() gband.emit('go') end)",
     clean(&outcome);
     assert_eq!(
         outcome.dispatched,
-        [Dispatch::Spawn(Some(
-            gband_core::layout::Program::CommandLine("fish".to_owned())
-        ))]
+        [Dispatch::Spawn(
+            Some(gband_core::layout::Program::CommandLine("fish".to_owned())).into()
+        )]
     );
 }
 

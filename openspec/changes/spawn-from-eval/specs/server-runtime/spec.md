@@ -29,7 +29,7 @@ Without `band`, the server's `gband.spawn` SHALL open the window in the session'
 - **THEN** band 1 holds the columns of windows 1, 3 and 2, in that order
 
 #### Scenario: Absent band
-- **WHEN** `work` holds one band, and a server command calls `gband.spawn({ session = "work", band = 2 })`
+- **WHEN** `work` holds band 1 and the empty band 2, and a server command calls `gband.spawn({ session = "work", band = 3 })`
 - **THEN** the call raises an error naming `band`, and no window opens
 
 ### Requirement: Server spawn order

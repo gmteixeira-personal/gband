@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use anyhow::Result;
 use gband_core::geometry::Size;
-use gband_core::layout::LayoutOptions;
+use gband_core::layout::{BandId, Launch, LayoutOptions, WindowId};
 use gband_protocol::{SessionName, SessionSummary};
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tracing::Instrument;
@@ -84,6 +84,13 @@ pub enum Request {
         name: SessionName,
         id: u64,
     },
+    Spawn {
+        name: SessionName,
+        band: Option<BandId>,
+        after: Option<WindowId>,
+        launch: Launch,
+        reply: oneshot::Sender<Result<WindowId, String>>,
+    },
 }
 
 pub struct Registry {
@@ -137,6 +144,7 @@ impl Registry {
         name: SessionName,
         cwd: PathBuf,
         area: Size,
+        first: &Launch,
     ) -> Result<Arc<SessionHandle>> {
         let id = self.next_id;
         self.next_id += 1;
@@ -156,6 +164,7 @@ impl Registry {
                     options: self.options.clone(),
                     taps: Arc::clone(&self.taps),
                 },
+                first,
                 exits_tx,
             )
         });
@@ -211,7 +220,7 @@ impl Registry {
                     Some(handle) => Ok(Arc::clone(handle)),
                     None => {
                         let cwd = if cwd.is_dir() { cwd } else { self.cwd.clone() };
-                        self.create(name, cwd, area)
+                        self.create(name, cwd, area, &Launch::default())
                     }
                 };
                 let _ = reply.send(handle);
@@ -240,6 +249,23 @@ impl Registry {
             Request::Find { name, reply } => {
                 let _ = reply.send(self.live(&name).map(Arc::clone));
             }
+            Request::Spawn {
+                name,
+                band,
+                after,
+                launch,
+                reply,
+            } => match self.live(&name) {
+                Some(handle) => handle.command(Command::Spawn {
+                    band,
+                    after,
+                    launch,
+                    reply,
+                }),
+                None => {
+                    let _ = reply.send(self.spawn_session(name, band, after, &launch));
+                }
+            },
             Request::Ended { name, id } => {
                 if let Some(handle) = self.sessions.get(&name).filter(|handle| handle.id == id) {
                     handle.events.send(SessionEvent::Ended);
@@ -255,6 +281,27 @@ impl Registry {
         for handle in self.sessions.values() {
             handle.command(Command::CloseAll);
         }
+    }
+
+    fn spawn_session(
+        &mut self,
+        name: SessionName,
+        band: Option<BandId>,
+        after: Option<WindowId>,
+        launch: &Launch,
+    ) -> Result<WindowId, String> {
+        if band.is_some() {
+            return Err(format!("`band`: {name} does not exist yet"));
+        }
+        if after.is_some() {
+            return Err(format!("`after`: {name} does not exist yet"));
+        }
+        let cwd = launch.cwd.clone().unwrap_or_else(|| self.cwd.clone());
+        let handle = self
+            .create(name, cwd, session::INITIAL_AREA, launch)
+            .map_err(|error| format!("{error:#}"))?;
+        let first = handle.state.borrow().layout.windows().next();
+        first.ok_or_else(|| format!("{} opened no window", handle.name))
     }
 
     fn live(&self, name: &SessionName) -> Option<&Arc<SessionHandle>> {

@@ -803,8 +803,15 @@ impl Runtime {
         (answer, outcome)
     }
 
-    pub fn eval(&self, source: &str, args: &[Data]) -> (Result<Vec<Data>, String>, Outcome) {
+    pub fn eval(
+        &self,
+        source: &str,
+        args: &[Data],
+        session: Option<&str>,
+    ) -> (Result<Vec<Data>, String>, Outcome) {
         let mut answer = Err("the chunk did not run".to_owned());
+        self.lua
+            .set_app_data(server::EvalSession(session.map(str::to_owned)));
         let outcome = self.within_callback(|lua| {
             let ran = guard::run(lua, None, || {
                 let chunk = lua.load(source).set_name("=chunk").into_function()?;
@@ -826,6 +833,7 @@ impl Runtime {
             };
             Ok(Ending::Returned)
         });
+        self.lua.remove_app_data::<server::EvalSession>();
         (answer, outcome)
     }
 

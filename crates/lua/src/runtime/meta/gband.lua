@@ -463,8 +463,9 @@ function gband.bind(key, action) end
 ---@param key string
 function gband.unbind(key) end
 
----(client) Opens a window running `cmd`, a shell command line or a list of a program and its arguments, or the user's shell.
----@param request? { cmd?: string|string[], band?: integer, after?: integer }
+---(client and server) Opens a window running `cmd`, a shell command line or a list of a program and its arguments, or the user's shell. It starts in `cwd`, an absolute path, with `env` set over the server's environment. In the server, it opens the window in `session` before it returns, creating the session when the server hosts none, and returns the window's number; in a chunk of `gband eval --on-server`, `session` defaults to the command line's session.
+---@param request? { session?: string, cmd?: string|string[], band?: integer, after?: integer, cwd?: string, env?: table<string, string> }
+---@return integer?
 function gband.spawn(request) end
 
 ---(client) A new list of the client's errors, oldest first.

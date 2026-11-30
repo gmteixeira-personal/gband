@@ -1,6 +1,11 @@
 use gband_core::action::Action;
 use gband_core::input::{Key, MouseKey};
-use gband_core::layout::{BandId, Program, Proportion, SessionAction, WindowContent, WindowId};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use gband_core::layout::{
+    BandId, Launch, Program, Proportion, SessionAction, WindowContent, WindowId,
+};
 use gband_protocol::Value as Data;
 use mlua::{Lua, Table, Value};
 
@@ -56,7 +61,7 @@ pub enum PluginWindowRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dispatch {
     Action(Action),
-    Spawn(Option<Program>),
+    Spawn(Launch),
     Enter(String),
     Session(SessionAction),
     Input {
@@ -239,39 +244,135 @@ fn spawn(lua: &Lua, request: Value) -> mlua::Result<()> {
     if !in_callback(lua) {
         return Err(outside_callback(lua, "gband.spawn"));
     }
-    let mut program = None;
-    let (mut band, mut after) = (Value::Nil, Value::Nil);
-    for pair in request.pairs::<Value, Value>() {
-        let (name, value) = pair?;
-        match &name {
-            Value::String(name) if name == "cmd" => program = command(lua, value)?,
-            Value::String(name) if name == "band" => band = value,
-            Value::String(name) if name == "after" => after = value,
-            _ => {
-                return Err(ConfigError::raise(
-                    lua,
-                    format!(
-                        "gband.spawn takes only the fields `cmd`, `band` and `after`, found `{}`",
-                        crate::control::field_name(&name)
-                    ),
-                ));
-            }
-        }
-    }
+    let SpawnFields {
+        band,
+        after,
+        launch,
+        ..
+    } = spawn_fields(lua, &request, Side::Client)?;
     let entry = match crate::control::open_target(lua, &band, &after)
         .map_err(|message| ConfigError::raise(lua, message))?
     {
-        None => Dispatch::Spawn(program),
+        None => Dispatch::Spawn(launch),
         Some((band, after)) => Dispatch::Session(SessionAction::OpenWindow {
             band,
             after,
             width: None,
             floating: false,
             focus: true,
-            content: WindowContent::Program(program),
+            content: WindowContent::Program(launch),
         }),
     };
     queue(lua, entry, "gband.spawn")
+}
+
+pub(crate) struct SpawnFields {
+    pub session: Value,
+    pub band: Value,
+    pub after: Value,
+    pub launch: Launch,
+}
+
+pub(crate) fn spawn_fields(lua: &Lua, request: &Table, side: Side) -> mlua::Result<SpawnFields> {
+    let mut fields = SpawnFields {
+        session: Value::Nil,
+        band: Value::Nil,
+        after: Value::Nil,
+        launch: Launch::default(),
+    };
+    for pair in request.pairs::<Value, Value>() {
+        let (name, value) = pair?;
+        match &name {
+            Value::String(name) if name == "session" && side == Side::Server => {
+                fields.session = value
+            }
+            Value::String(name) if name == "cmd" => fields.launch.program = command(lua, value)?,
+            Value::String(name) if name == "band" => fields.band = value,
+            Value::String(name) if name == "after" => fields.after = value,
+            Value::String(name) if name == "cwd" => fields.launch.cwd = Some(cwd(lua, value)?),
+            Value::String(name) if name == "env" => fields.launch.env = env(lua, value)?,
+            _ => {
+                let names = match side {
+                    Side::Server => "`session`, `cmd`, `band`, `after`, `cwd` and `env`",
+                    _ => "`cmd`, `band`, `after`, `cwd` and `env`",
+                };
+                return Err(ConfigError::raise(
+                    lua,
+                    format!(
+                        "gband.spawn takes only the fields {names}, found `{}`",
+                        crate::control::field_name(&name)
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(fields)
+}
+
+fn cwd(lua: &Lua, value: Value) -> mlua::Result<PathBuf> {
+    let Value::String(path) = value else {
+        return Err(ConfigError::raise(
+            lua,
+            format!("`cwd` must be a string, found {}", value.type_name()),
+        ));
+    };
+    let path = path
+        .to_str()
+        .map_err(|_| ConfigError::raise(lua, "`cwd` must be valid UTF-8"))?
+        .to_owned();
+    if !Path::new(&path).is_absolute() {
+        return Err(ConfigError::raise(
+            lua,
+            format!("`cwd` must be an absolute path, found `{path}`"),
+        ));
+    }
+    Ok(PathBuf::from(path))
+}
+
+fn env(lua: &Lua, value: Value) -> mlua::Result<Vec<(String, String)>> {
+    let Value::Table(table) = value else {
+        return Err(ConfigError::raise(
+            lua,
+            format!(
+                "`env` must be a table of variable names to strings, found {}",
+                value.type_name()
+            ),
+        ));
+    };
+    let mut variables = BTreeMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let (name, value) = pair?;
+        let name = match &name {
+            Value::String(text) => text.to_str().ok().map(|text| text.to_owned()),
+            _ => None,
+        }
+        .filter(|name| !name.is_empty() && !name.contains(['=', '\0']))
+        .ok_or_else(|| {
+            ConfigError::raise(
+                lua,
+                format!(
+                    "`env` keys must be non-empty variable names without `=` or NUL, found `{}`",
+                    crate::control::field_name(&name)
+                ),
+            )
+        })?;
+        let value = match &value {
+            Value::String(text) => text.to_str().ok().map(|text| text.to_owned()),
+            _ => None,
+        }
+        .filter(|value| !value.contains('\0'))
+        .ok_or_else(|| {
+            ConfigError::raise(
+                lua,
+                format!(
+                    "the `env` value of `{name}` must be a string without NUL, found {}",
+                    value.type_name()
+                ),
+            )
+        })?;
+        variables.insert(name, value);
+    }
+    Ok(variables.into_iter().collect())
 }
 
 fn command(lua: &Lua, value: Value) -> mlua::Result<Option<Program>> {

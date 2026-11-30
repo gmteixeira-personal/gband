@@ -7,8 +7,8 @@ use gband_core::input::{
     Key, KeyCode, Modifiers, MouseButton, MouseEvent, MouseKind, WheelDirection,
 };
 use gband_core::layout::{
-    BandId, Direction, FloatingWindow, Layout, LayoutOptions, Program, Proportion, SessionAction,
-    Step, TargetPlace, Vertical, Weight, WindowContent, WindowHeight, WindowId,
+    BandId, Direction, FloatingWindow, Launch, Layout, LayoutOptions, Program, Proportion,
+    SessionAction, Step, TargetPlace, Vertical, Weight, WindowContent, WindowHeight, WindowId,
 };
 use gband_protocol::test::{FromProcess, Role, ToProcess};
 use gband_protocol::{
@@ -33,8 +33,8 @@ fn session(name: &str) -> SessionName {
 }
 
 #[test]
-fn protocol_version_is_twenty() {
-    assert_eq!(PROTOCOL_VERSION, 20);
+fn protocol_version_is_twenty_one() {
+    assert_eq!(PROTOCOL_VERSION, 21);
 }
 
 #[test]
@@ -396,7 +396,7 @@ fn session_actions_round_trip() {
             width: Some(Proportion::ONE_THIRD),
             floating: true,
             focus: true,
-            content: WindowContent::Program(None),
+            content: WindowContent::Program(Launch::default()),
         },
         SessionAction::ToggleFloating {
             window: WindowId(3),
@@ -832,23 +832,36 @@ fn focus_round_trip() {
 }
 
 #[test]
-fn version_nineteen_client_meets_a_version_twenty_server() {
+fn version_twenty_client_meets_a_version_twenty_one_server() {
     let hello = encode(&Hello {
-        version: 19,
+        version: 20,
         cols: 80,
         rows: 24,
     })
     .unwrap();
     let version = leading_version(&hello[4..]).unwrap();
-    assert_eq!(version, 19);
+    assert_eq!(version, 20);
     assert_ne!(version, PROTOCOL_VERSION);
     assert_eq!(
         encode(&HelloReply::Rejected {
             version: PROTOCOL_VERSION
         })
         .unwrap(),
-        [0, 0, 0, 2, 0x01, 0x14]
+        [0, 0, 0, 2, 0x01, 0x15]
     );
+}
+
+#[test]
+fn open_window_round_trip() {
+    round_trip(ClientMessage::Action(SessionAction::open(
+        BandId(1),
+        None,
+        Launch {
+            program: Some(Program::Argv(vec!["claude".to_owned()])),
+            cwd: Some("/src/wt-a".into()),
+            env: vec![("CARD".to_owned(), "a1".to_owned())],
+        },
+    )));
 }
 
 #[test]

@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use common::*;
 use gband_core::geometry::Size;
 use gband_core::layout::{
-    BandId, Layout, LayoutOptions, Program, Proportion, SessionAction, Vertical, WindowContent,
-    WindowId,
+    BandId, Launch, Layout, LayoutOptions, Program, Proportion, SessionAction, Vertical,
+    WindowContent, WindowId,
 };
-use gband_lua::server::{Caller, Event, Host, SessionView};
+use gband_lua::server::{Caller, Event, Host, SessionView, Spawn};
 use gband_lua::{Config, Dispatch, Outcome};
 use gband_protocol::{Key, Value};
 
@@ -31,6 +31,7 @@ struct Fake {
     writes: Mutex<usize>,
     emitted: Mutex<Vec<(String, Value, Option<String>)>>,
     sessions: Mutex<BTreeMap<String, (Layout, Vec<u64>)>>,
+    spawned: Mutex<Vec<Spawn>>,
 }
 
 impl Fake {
@@ -49,6 +50,10 @@ impl Fake {
 
     fn emitted(&self) -> Vec<(String, Value, Option<String>)> {
         self.emitted.lock().unwrap().clone()
+    }
+
+    fn spawned(&self) -> Vec<Spawn> {
+        self.spawned.lock().unwrap().clone()
     }
 }
 
@@ -87,6 +92,15 @@ impl Host for Fake {
 
     fn emit(&self, name: String, data: Value, session: Option<String>) {
         self.emitted.lock().unwrap().push((name, data, session));
+    }
+
+    fn spawn(&self, request: Spawn) -> Result<WindowId, String> {
+        if request.session == "gone" {
+            return Err("session gone ended before the window opened".to_owned());
+        }
+        let mut spawned = self.spawned.lock().unwrap();
+        spawned.push(request);
+        Ok(WindowId(spawned.len() as u32 + 1))
     }
 }
 
@@ -661,7 +675,7 @@ fn floating_targets() {
                 width: None,
                 floating: true,
                 focus: false,
-                content: WindowContent::Program(None),
+                content: WindowContent::Program(Launch::default()),
             }),
             targeted(SessionAction::ToggleFloating {
                 window: WindowId(3),
@@ -713,11 +727,14 @@ fn open_window_target_with_a_program_list() {
                     width: None,
                     floating: false,
                     focus: false,
-                    content: WindowContent::Program(Some(Program::Argv(vec![
-                        "htop".to_owned(),
-                        "-d".to_owned(),
-                        "10".to_owned()
-                    ]))),
+                    content: WindowContent::Program(
+                        Some(Program::Argv(vec![
+                            "htop".to_owned(),
+                            "-d".to_owned(),
+                            "10".to_owned()
+                        ]))
+                        .into()
+                    ),
                 },
             },
             Dispatch::Targeted {
@@ -910,4 +927,101 @@ fn failing_commands() {
     let (result, outcome) = config.runtime.command("bad", Value::Nil, None);
     assert!(result.unwrap_err().contains("function"));
     assert_eq!(outcome.errors.len(), 1);
+}
+
+#[test]
+fn spawn_at_load() {
+    let scratch = Scratch::new("spawn-loading");
+    let path = scratch.server("\n\ngband.spawn({ session = 'work' })");
+    let error = scratch.load_server().err().unwrap();
+    assert_error_at(&error, &path, 3, "gband.spawn");
+}
+
+#[test]
+fn missing_session_field() {
+    let (outcome, host) =
+        failed_handler("gband.on('WindowOpened', function()\ngband.spawn({ cmd = 'fish' })\nend)");
+    let [error] = outcome.errors.as_slice() else {
+        panic!("{:?}", outcome.errors);
+    };
+    assert_eq!(error.location.as_ref().map(|(_, line)| *line), Some(2));
+    assert!(error.message.contains("`session`"), "{error}");
+    assert!(host.spawned().is_empty());
+}
+
+#[test]
+fn spawn_returns_the_window_from_the_host() {
+    let host = Arc::new(Fake::default());
+    let (_scratch, config) = server(
+        "gband.cmd.register('open', function()
+           return gband.spawn({
+             session = 'work',
+             cmd = { 'claude', '--session-id', 'x' },
+             band = 2,
+             after = 4,
+             cwd = '/src/wt-a',
+             env = { CARD = 'a1' },
+           })
+         end)",
+        Arc::clone(&host),
+    );
+    let (result, outcome) = config.runtime.command("open", Value::Nil, None);
+    clean(&outcome);
+    assert_eq!(result, Ok(Value::Int(2)));
+    assert_eq!(
+        host.spawned(),
+        [Spawn {
+            session: "work".to_owned(),
+            band: Some(BandId(2)),
+            after: Some(WindowId(4)),
+            launch: Launch {
+                program: Some(Program::Argv(
+                    ["claude", "--session-id", "x"].map(str::to_owned).to_vec()
+                )),
+                cwd: Some("/src/wt-a".into()),
+                env: vec![("CARD".to_owned(), "a1".to_owned())],
+            },
+        }]
+    );
+}
+
+#[test]
+fn spawn_errors_at_the_call_line() {
+    for (call, mentions) in [
+        ("gband.spawn({ session = 'work', width = 1 })", "`width`"),
+        ("gband.spawn({ session = 'work', band = 'x' })", "`band`"),
+        ("gband.spawn({ session = 'work', after = -1 })", "`after`"),
+        ("gband.spawn({ session = 'work', cwd = 'rel' })", "`cwd`"),
+        ("gband.spawn({ session = 3 })", "`session`"),
+        ("gband.spawn('work')", "table"),
+        ("gband.spawn({ session = 'gone' })", "gone"),
+    ] {
+        let (outcome, _) = failed_handler(&format!(
+            "gband.on('WindowOpened', function()\n{call}\nend)"
+        ));
+        let [error] = outcome.errors.as_slice() else {
+            panic!("{call}: {:?}", outcome.errors);
+        };
+        assert_eq!(
+            error.location.as_ref().map(|(_, line)| *line),
+            Some(2),
+            "{call}: {error}"
+        );
+        assert!(error.message.contains(mentions), "{call}: {error}");
+    }
+}
+
+#[test]
+fn eval_names_the_default_session() {
+    let host = Arc::new(Fake::default());
+    let (_scratch, config) = server("", Arc::clone(&host));
+    let (answer, outcome) = config
+        .runtime
+        .eval("return gband.spawn({})", &[], Some("cards"));
+    clean(&outcome);
+    assert_eq!(answer, Ok(vec![Value::Int(2)]));
+    assert_eq!(host.spawned()[0].session, "cards");
+    let (answer, _) = config.runtime.eval("return gband.spawn({})", &[], None);
+    assert!(answer.unwrap_err().contains("`session`"));
+    assert_eq!(host.spawned().len(), 1);
 }

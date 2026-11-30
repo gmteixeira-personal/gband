@@ -115,7 +115,7 @@ async fn run(channel: TestChannel, hub: &Hub, taps: &Taps) -> Result<()> {
         let answer = match request {
             ToProcess::Eval { id, source, args } => Some(FromProcess::Answer {
                 id,
-                result: taps.eval(source, args).await,
+                result: taps.eval(source, args, None).await,
             }),
             ToProcess::Reload { id } => {
                 let error = match taps.load().await {

@@ -276,7 +276,8 @@ async fn control(
     target: Target,
     operation: Operation,
 ) -> ServerMessage {
-    if context.hub.session(session.as_str()).is_none() {
+    let server_eval = target == Target::Server && matches!(operation, Operation::Eval { .. });
+    if !server_eval && context.hub.session(session.as_str()).is_none() {
         return ServerMessage::NoSuchSession;
     }
     let mut entries = Vec::new();
@@ -330,7 +331,9 @@ async fn server_part(context: &Context, session: &SessionName, operation: &Opera
             let (load, errors) = context.taps.errors().await.unwrap_or((1, Vec::new()));
             Answer::Errors { load, errors }
         }
-        Operation::Eval { source, args } => Answer::Values(context.taps.eval(source, args).await),
+        Operation::Eval { source, args } => {
+            Answer::Values(context.taps.eval(source, args, Some(session.clone())).await)
+        }
         Operation::Command { name, args } => {
             let client = context.hub.chosen(session);
             let (replies_tx, mut replies) = mpsc::unbounded_channel();

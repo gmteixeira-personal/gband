@@ -5,7 +5,9 @@ use gband_core::geometry::Size;
 use gband_core::input::{
     Key, KeyCode, Modifiers, MouseButton, MouseEvent, MouseKind, WheelDirection,
 };
-use gband_core::layout::{LayoutOptions, Proportion, SessionAction, WindowContent, WindowId};
+use gband_core::layout::{
+    Launch, LayoutOptions, Proportion, SessionAction, WindowContent, WindowId,
+};
 use gband_protocol::ClientMessage;
 use gband_test_support::*;
 use tokio::time::Instant;
@@ -449,7 +451,7 @@ async fn open_a_floating_window_with_focus() {
             width: None,
             floating: true,
             focus: true,
-            content: WindowContent::Program(None),
+            content: WindowContent::Program(Launch::default()),
         })
         .await;
     requester

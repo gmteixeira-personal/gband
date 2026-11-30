@@ -143,6 +143,7 @@ pub struct SpawnRequest<'a> {
     pub id: WindowId,
     pub program: &'a [OsString],
     pub cwd: &'a Path,
+    pub env: &'a [(String, String)],
     pub socket: &'a Path,
     pub session: &'a SessionName,
     pub size: Size,
@@ -391,6 +392,7 @@ pub fn spawn(
         id,
         program,
         cwd,
+        env,
         socket,
         session,
         size,
@@ -402,6 +404,9 @@ pub fn spawn(
         .context("cannot open a PTY")?;
 
     let mut command = CommandBuilder::from_argv(program.to_vec());
+    for (name, value) in env {
+        command.env(name, value);
+    }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     command.env("GBAND", socket);
