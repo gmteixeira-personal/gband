@@ -110,6 +110,7 @@ Run `gband` again to attach to it.
 - `gband kill-session -s work` ends the session `work` and its windows.
 - `gband kill-server` stops the server and every session.
 - `gband reload`, `gband errors`, `gband eval` and `gband cmd` reload a running gband, read its errors, and run Lua and commands in it; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
+- `gband attach --bare [--window <n>]` shows one window over the whole terminal, with no sidebar, border or other window, and sends every key to it, the prefix key included. It shows window `n`, or without `--window` the window the client you typed in last focuses. The window takes the bare terminal's size while it shows, and other clients draw it clipped in its tile. The bare client prints `[exited]` when the window closes, and starts no server and creates no session. It works with `-r` too, so a browser terminal can show one window of a remote session.
 
 Keys typed in gband go to the focused window: this is interactive mode.
 The prefix key, Ctrl+Space, gives the keys below their gband meaning, in one of three key styles:

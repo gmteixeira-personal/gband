@@ -187,3 +187,18 @@ async fn stopped_client() {
         ServerMessage::ControlResults(_)
     ));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_is_never_chosen() {
+    let loads = Arc::new(AtomicU64::new(0));
+    let server = start("control-bare", &loads).await;
+    let mut bare = server.bare("default", None, 80, 24).await;
+    for target in [Target::EveryClient, Target::Chosen] {
+        assert_eq!(
+            server.control("default", target, Operation::Errors).await,
+            ServerMessage::ControlResults(Vec::new()),
+            "{target:?}"
+        );
+    }
+    assert!(bare.pump(Duration::from_millis(200)).await);
+}

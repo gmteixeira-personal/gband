@@ -138,6 +138,25 @@ fn attach_without_a_terminal_is_refused() {
 }
 
 #[test]
+fn window_without_bare_is_rejected() {
+    let state = state_home("window_without_bare");
+    let output = gband(&state, None, &["attach", "--window", "2"]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("--bare"), "{stderr}");
+    assert!(stderr.contains("Usage"), "{stderr}");
+    assert!(!state.join("gband").exists());
+}
+
+#[test]
+fn window_zero_is_rejected() {
+    let state = state_home("window_zero");
+    let output = gband(&state, None, &["attach", "--bare", "--window", "0"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!state.join("gband").exists());
+}
+
+#[test]
 fn attach_inside_a_window_is_refused() {
     let state = state_home("attach_nested");
     let output = Command::new(env!("CARGO_BIN_EXE_gband"))

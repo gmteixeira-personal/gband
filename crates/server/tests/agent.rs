@@ -1,6 +1,12 @@
 use std::time::{Duration, Instant};
 
+use gband_core::input::{Key, KeyCode};
+use gband_core::layout::WindowId;
+use gband_lua::Side;
+use gband_protocol::{ClientMessage, Key as DataKey, Value};
 use gband_server::agent::{Agent, IDLE_HOLD, ScreenState, State, Tracker, identify, screen_state};
+use gband_server::{Scripting, ServerConfig};
+use gband_test_support::*;
 
 fn args(list: &[&str]) -> Vec<String> {
     list.iter().map(|argument| argument.to_string()).collect()
@@ -334,4 +340,89 @@ fn state_names() {
     .map(|state| state.name())
     .collect();
     assert_eq!(names, ["blocked", "working", "done", "idle", "unknown"]);
+}
+
+const STAND_IN: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/claude/stand-in.sh"
+);
+
+async fn scripted(name: &str) -> TestServer {
+    let runtime_dir = runtime_dir(name);
+    let (scripting, _) = Scripting::new(gband_lua::defaults(Side::Server), None);
+    let config = ServerConfig {
+        scripting: Some(scripting),
+        channel: None,
+        ..config(&runtime_dir, &["/bin/sh"])
+    };
+    TestServer::start_with(runtime_dir, config).await
+}
+
+fn agent_state(client: &TestClient, window: WindowId) -> Option<String> {
+    let value = client.states.get(&window)?.get("agent_state")?;
+    let Value::Table(fields) = value else {
+        panic!("{value:?}");
+    };
+    fields.iter().find_map(|(key, value)| match (key, value) {
+        (key, Value::Bytes(state)) if *key == DataKey::string("state") => {
+            Some(String::from_utf8_lossy(state).into_owned())
+        }
+        _ => None,
+    })
+}
+
+async fn wait_for_agent(client: &mut TestClient, window: WindowId, state: &str) {
+    client
+        .wait_until(|client| agent_state(client, window).as_deref() == Some(state))
+        .await;
+}
+
+async fn press(client: &mut TestClient, window: WindowId, key: char) {
+    client.key_to(window, Key::plain(KeyCode::Char(key))).await;
+}
+
+async fn agent_beside_a_shell(client: &mut TestClient) -> (WindowId, WindowId) {
+    let first = client.first();
+    let agent = client.open_after(first).await;
+    client
+        .type_line_to(agent, &format!("bash -c 'exec -a claude bash {STAND_IN}'"))
+        .await;
+    wait_for_agent(client, agent, "idle").await;
+    client.send(&ClientMessage::Focused(Some(first))).await;
+    (first, agent)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn bare_client_clears_done() {
+    let server = scripted("agent-bare-done").await;
+    let mut client = server.attach(80, 24).await;
+    let (_, agent) = agent_beside_a_shell(&mut client).await;
+    press(&mut client, agent, 'w').await;
+    wait_for_agent(&mut client, agent, "working").await;
+    press(&mut client, agent, 'i').await;
+    wait_for_agent(&mut client, agent, "done").await;
+    let _bare = server.bare("default", Some(agent), 80, 24).await;
+    wait_for_agent(&mut client, agent, "idle").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_finishes_in_a_bare_window() {
+    let server = scripted("agent-bare-finishes").await;
+    let mut client = server.attach(80, 24).await;
+    let (_, agent) = agent_beside_a_shell(&mut client).await;
+    let mut bare = server.bare("default", Some(agent), 80, 24).await;
+    bare.send(&ClientMessage::Key {
+        window: agent,
+        key: Key::plain(KeyCode::Char('w')),
+    })
+    .await;
+    wait_for_agent(&mut client, agent, "working").await;
+    bare.send(&ClientMessage::Key {
+        window: agent,
+        key: Key::plain(KeyCode::Char('i')),
+    })
+    .await;
+    wait_for_agent(&mut client, agent, "idle").await;
+    assert!(client.pump(Duration::from_millis(1500)).await);
+    assert_eq!(agent_state(&client, agent).as_deref(), Some("idle"));
 }

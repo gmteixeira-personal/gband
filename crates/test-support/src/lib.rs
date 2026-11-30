@@ -207,6 +207,47 @@ impl TestServer {
         reply
     }
 
+    pub async fn bare_answer(
+        &self,
+        name: &str,
+        window: Option<WindowId>,
+        cols: u16,
+        rows: u16,
+    ) -> (Peer, ServerMessage) {
+        let (mut peer, _) = TestClient::accepted(&self.socket(), cols, rows).await;
+        peer.send(&ClientMessage::BareAttach {
+            session: session(name),
+            window,
+        })
+        .await;
+        let answer = timeout(TIMEOUT, peer.recv())
+            .await
+            .expect("no answer to the bare attach request")
+            .expect("the server closed without answering");
+        (peer, answer)
+    }
+
+    pub async fn bare(
+        &self,
+        name: &str,
+        window: Option<WindowId>,
+        cols: u16,
+        rows: u16,
+    ) -> BareClient {
+        let (peer, answer) = self.bare_answer(name, window, cols, rows).await;
+        let ServerMessage::Bare(window) = answer else {
+            panic!("expected bare, got {answer:?}");
+        };
+        let mut client = BareClient {
+            peer,
+            window,
+            grid: None,
+            exited: false,
+        };
+        client.wait_until(|client| client.grid.is_some()).await;
+        client
+    }
+
     pub async fn screens(&self) -> HashMap<WindowId, Grid> {
         self.screens_of("default").await
     }
@@ -589,6 +630,8 @@ impl TestClient {
             | ServerMessage::Sessions(_)
             | ServerMessage::Killed
             | ServerMessage::NoSuchSession
+            | ServerMessage::Bare(_)
+            | ServerMessage::NoSuchWindow { .. }
             | ServerMessage::ControlResults(_) => panic!("unexpected {message:?} after attaching"),
         }
     }
@@ -662,6 +705,112 @@ impl TestClient {
         timeout(TIMEOUT, async { while self.receive().await.is_some() {} })
             .await
             .expect("connection did not close");
+    }
+}
+
+pub struct BareClient {
+    pub peer: Peer,
+    pub window: WindowId,
+    pub grid: Option<Grid>,
+    pub exited: bool,
+}
+
+impl BareClient {
+    pub fn screen(&self) -> &Grid {
+        self.grid.as_ref().expect("no snapshot of the bare window")
+    }
+
+    pub async fn send(&mut self, message: &ClientMessage) {
+        self.peer.send(message).await;
+    }
+
+    pub async fn type_line(&mut self, line: &str) {
+        let window = self.window;
+        self.send(&ClientMessage::Paste {
+            window,
+            text: line.to_string(),
+        })
+        .await;
+        self.send(&ClientMessage::Key {
+            window,
+            key: Key::plain(KeyCode::Enter),
+        })
+        .await;
+    }
+
+    pub async fn resize(&mut self, cols: u16, rows: u16) {
+        self.send(&ClientMessage::Resize {
+            cols,
+            rows,
+            cell: None,
+        })
+        .await;
+    }
+
+    pub async fn receive(&mut self) -> Option<ServerMessage> {
+        let message: ServerMessage = self.peer.recv().await?;
+        match &message {
+            ServerMessage::Snapshot {
+                window,
+                cols,
+                rows,
+                contents,
+            } => {
+                assert_eq!(*window, self.window, "snapshot of another window");
+                let mut grid = Grid::new(Size::new(*cols, *rows));
+                grid.process(contents);
+                self.grid = Some(grid);
+            }
+            ServerMessage::Update { window, contents } => {
+                assert_eq!(*window, self.window, "update of another window");
+                self.grid
+                    .as_mut()
+                    .expect("update before a snapshot")
+                    .process(contents);
+            }
+            ServerMessage::Exited => self.exited = true,
+            other => panic!("unexpected {other:?} for a bare client"),
+        }
+        Some(message)
+    }
+
+    pub async fn wait_until(&mut self, predicate: impl Fn(&Self) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        while !predicate(self) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match timeout(remaining, self.receive()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("bare connection closed while waiting"),
+                Err(_) => panic!(
+                    "timed out waiting\n{}",
+                    self.grid
+                        .as_ref()
+                        .map(Grid::contents)
+                        .unwrap_or_default()
+                ),
+            }
+        }
+    }
+
+    pub async fn wait_for(&mut self, predicate: impl Fn(&Grid) -> bool) {
+        self.wait_until(|client| client.grid.as_ref().is_some_and(&predicate))
+            .await;
+    }
+
+    pub async fn wait_for_text(&mut self, text: &str) {
+        self.wait_for(|grid| grid.contents().contains(text)).await;
+    }
+
+    pub async fn pump(&mut self, duration: Duration) -> bool {
+        let deadline = Instant::now() + duration;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match timeout(remaining, self.receive()).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return false,
+                Err(_) => return true,
+            }
+        }
     }
 }
 

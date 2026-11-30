@@ -67,6 +67,17 @@ pub enum Command {
     Leave {
         client: u64,
     },
+    Bare {
+        client: u64,
+        window: Option<WindowId>,
+        chosen: Option<u64>,
+        size: Size,
+        reply: oneshot::Sender<Result<WindowId, ServerMessage>>,
+    },
+    BareResize {
+        client: u64,
+        size: Size,
+    },
     CloseAll,
     Barrier(oneshot::Sender<()>),
     CellSize,
@@ -220,7 +231,15 @@ pub struct Session {
     last_status: Option<ExitStatus>,
     shown: HashMap<u64, HashSet<WindowId>>,
     focused: HashMap<u64, WindowId>,
+    bare: BTreeMap<u64, BareClient>,
+    bare_sequence: u64,
     settle_at: Option<Instant>,
+}
+
+struct BareClient {
+    window: WindowId,
+    size: Size,
+    sequence: u64,
 }
 
 impl Session {
@@ -244,6 +263,8 @@ impl Session {
             last_status: None,
             shown: HashMap::new(),
             focused: HashMap::new(),
+            bare: BTreeMap::new(),
+            bare_sequence: 0,
             settle_at: None,
         };
         let band = session.layout.bands()[0].id;
@@ -314,6 +335,9 @@ impl Session {
             Command::Seen { window } => self.seen(window),
             Command::Leave { client } => {
                 self.focused.remove(&client);
+                if self.bare.remove(&client).is_some() {
+                    self.unsettle();
+                }
                 let owned: Vec<WindowId> = self
                     .plugins
                     .iter()
@@ -322,6 +346,31 @@ impl Session {
                     .collect();
                 for window in owned {
                     self.close(window);
+                }
+            }
+            Command::Bare {
+                client,
+                window,
+                chosen,
+                size,
+                reply,
+            } => {
+                let resolved = self.resolve_bare(window, chosen);
+                if let Ok(window) = resolved {
+                    self.attach_bare(client, window, size);
+                }
+                let _ = reply.send(resolved);
+            }
+            Command::BareResize { client, size } => {
+                self.bare_sequence += 1;
+                let sequence = self.bare_sequence;
+                if size.cols > 0
+                    && size.rows > 0
+                    && let Some(bare) = self.bare.get_mut(&client)
+                {
+                    bare.size = size;
+                    bare.sequence = sequence;
+                    self.unsettle();
                 }
             }
             Command::CloseAll => self.terminate(),
@@ -408,6 +457,55 @@ impl Session {
         }
     }
 
+    fn resolve_bare(
+        &self,
+        window: Option<WindowId>,
+        chosen: Option<u64>,
+    ) -> Result<WindowId, ServerMessage> {
+        let window = window
+            .or_else(|| {
+                chosen
+                    .and_then(|client| self.focused.get(&client).copied())
+                    .filter(|&window| self.layout.contains(window))
+            })
+            .or_else(|| {
+                let band = self.layout.bands().first()?;
+                band.columns.first()?.windows.first().copied()
+            })
+            .ok_or(ServerMessage::NoSuchSession)?;
+        if self.windows.contains_key(&window) && self.layout.contains(window) {
+            return Ok(window);
+        }
+        Err(ServerMessage::NoSuchWindow {
+            window,
+            drawn: self.plugins.contains_key(&window),
+        })
+    }
+
+    fn attach_bare(&mut self, client: u64, window: WindowId, size: Size) {
+        self.bare_sequence += 1;
+        self.bare.insert(
+            client,
+            BareClient {
+                window,
+                size,
+                sequence: self.bare_sequence,
+            },
+        );
+        self.focused.insert(client, window);
+        self.seen(window);
+        self.shown.insert(client, HashSet::from([window]));
+        self.unsettle();
+    }
+
+    fn bare_size(&self, window: WindowId) -> Option<Size> {
+        self.bare
+            .values()
+            .filter(|bare| bare.window == window && bare.size.cols > 0 && bare.size.rows > 0)
+            .max_by_key(|bare| bare.sequence)
+            .map(|bare| bare.size)
+    }
+
     fn unsettle(&mut self) {
         self.settle_at = Some(Instant::now() + SETTLE);
     }
@@ -437,6 +535,7 @@ impl Session {
                 if !shown.contains(&window) {
                     continue;
                 }
+                let size = self.bare_size(window).unwrap_or(size);
                 if let Some(entry) = self.entry(window) {
                     entry.window.resize(size);
                 }
@@ -662,6 +761,9 @@ impl Session {
     }
 
     fn terminal_size(&self, window: WindowId) -> Option<Size> {
+        if let Some(size) = self.bare_size(window) {
+            return Some(size);
+        }
         self.layout.bands().iter().find_map(|band| {
             let tiled = tiles(band, self.area)
                 .into_iter()

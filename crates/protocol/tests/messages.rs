@@ -32,8 +32,8 @@ fn session(name: &str) -> SessionName {
 }
 
 #[test]
-fn protocol_version_is_eighteen() {
-    assert_eq!(PROTOCOL_VERSION, 18);
+fn protocol_version_is_nineteen() {
+    assert_eq!(PROTOCOL_VERSION, 19);
 }
 
 #[test]
@@ -831,21 +831,46 @@ fn focus_round_trip() {
 }
 
 #[test]
-fn version_seventeen_client_meets_a_version_eighteen_server() {
+fn version_eighteen_client_meets_a_version_nineteen_server() {
     let hello = encode(&Hello {
-        version: 17,
+        version: 18,
         cols: 80,
         rows: 24,
     })
     .unwrap();
     let version = leading_version(&hello[4..]).unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
     assert_ne!(version, PROTOCOL_VERSION);
     assert_eq!(
         encode(&HelloReply::Rejected {
             version: PROTOCOL_VERSION
         })
         .unwrap(),
-        [0, 0, 0, 2, 0x01, 0x12]
+        [0, 0, 0, 2, 0x01, 0x13]
     );
+}
+
+#[test]
+fn bare_round_trip() {
+    round_trip(ServerMessage::Bare(WindowId(3)));
+    round_trip(ServerMessage::NoSuchWindow {
+        window: WindowId(9),
+        drawn: false,
+    });
+    round_trip(ServerMessage::NoSuchWindow {
+        window: WindowId(6),
+        drawn: true,
+    });
+}
+
+#[test]
+fn bare_attach_round_trip() {
+    round_trip(ClientMessage::BareAttach {
+        session: session("work"),
+        window: Some(WindowId(4)),
+    });
+    round_trip(ClientMessage::BareAttach {
+        session: session("work"),
+        window: None,
+    });
 }

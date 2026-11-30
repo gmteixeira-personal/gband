@@ -1,4 +1,5 @@
 pub mod animation;
+mod bare;
 pub mod bindings;
 mod channel;
 pub mod clipboard;
@@ -59,6 +60,7 @@ use crate::animation::{
     parse_animations,
 };
 use crate::bindings::{Command, Keymap, Leader, ROOT};
+pub use crate::bare::{Bare, Inside, run_bare};
 pub use crate::channel::TestChannel;
 use crate::channel::{Channel, Served};
 use crate::color::ColorSupport;
@@ -1111,7 +1113,11 @@ impl Display {
                 tracing::warn!("ignoring an answer to a request this client did not send");
             }
             ServerMessage::Info { .. } => tracing::warn!("ignoring a repeated server info"),
-            ServerMessage::Sessions(_) | ServerMessage::Killed | ServerMessage::NoSuchSession => {
+            ServerMessage::Sessions(_)
+            | ServerMessage::Killed
+            | ServerMessage::NoSuchSession
+            | ServerMessage::Bare(_)
+            | ServerMessage::NoSuchWindow { .. } => {
                 tracing::warn!("ignoring an answer to a request this client did not send");
             }
         }

@@ -407,6 +407,69 @@ fn relay_starts_the_server() {
 }
 
 #[test]
+fn relay_without_starting_a_server() {
+    let remote = Remote::new("remote-relay-no-start");
+    let output = remote.run(&["relay", "--no-start"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let socket = remote.socket();
+    assert!(
+        stderr(&output).contains(&socket.display().to_string()),
+        "{output:?}"
+    );
+    assert!(output.stdout.is_empty());
+    assert!(!socket.exists());
+}
+
+fn two_windows(remote: &Remote) -> Attached {
+    let mut client = Attached::start(remote, 80, 24);
+    client.wait_for_prompt();
+    client.shell_pid(remote);
+    client.send(b"\x00n\r");
+    client.wait_for_focused("the second window", |lines| {
+        lines.iter().any(|line| line.ends_with('$'))
+            && !lines.iter().any(|line| line.starts_with("pid="))
+    });
+    client.run("echo window=$GBAND_WINDOW");
+    client.wait_for_focused("the second window's label", |lines| {
+        lines.iter().any(|line| line == "window=2")
+    });
+    client
+}
+
+#[test]
+fn remote_command_line_of_a_bare_client() {
+    let remote = Remote::new("remote-bare-command-line");
+    let _client = two_windows(&remote);
+    let viewer = remote.attach(&["-r", "u@h", "attach", "--bare", "--window", "2"]);
+    viewer.wait_for_text("window=2");
+    assert_eq!(
+        remote.recorded(),
+        ["-T -- u@h gband 'relay' '-s' 'default' '--size' '80x24' '--no-start'"]
+    );
+}
+
+#[test]
+fn remote_bare_window() {
+    let remote = Remote::new("remote-bare-window");
+    let _client = two_windows(&remote);
+    let mut viewer = remote.attach(&["-r", "u@h", "attach", "--bare", "--window", "2"]);
+    viewer.wait_for_text("window=2");
+    viewer.send(b"echo over-$((40 + 2))\r");
+    viewer.wait_for_text("over-42");
+    assert_eq!(remote.list(&[]), "default\t2\t1\n");
+}
+
+#[test]
+fn remote_bare_without_a_server() {
+    let remote = Remote::new("remote-bare-no-server");
+    let mut viewer = remote.attach(&["-r", "u@h", "attach", "--bare"]);
+    assert_eq!(viewer.wait_exit(), 1);
+    viewer.wait_for_text("no server is running");
+    assert!(!viewer.screen().alternate_screen());
+    assert!(!remote.socket().exists());
+}
+
+#[test]
 fn run_relay() {
     let remote = Remote::new("remote-run-relay");
     remote

@@ -199,6 +199,10 @@ async fn handle(
             let answer = control(context, session, target, operation).await;
             link.send(&answer).await
         }
+        ClientMessage::BareAttach { session, window } => {
+            let size = Size::new(hello.cols, hello.rows);
+            bare(link, context, client, session, window, size).await
+        }
         _ => bail!("the first message after info is not a request"),
     }
 }
@@ -540,10 +544,159 @@ fn dispatch(
             ClientMessage::Attach { .. }
             | ClientMessage::ListSessions
             | ClientMessage::KillSession { .. }
-            | ClientMessage::Control { .. } => bail!("a request after the client attached"),
+            | ClientMessage::Control { .. }
+            | ClientMessage::BareAttach { .. } => bail!("a request after the client attached"),
         }
     }
     Ok(false)
+}
+
+struct BareAttachment {
+    handle: Arc<SessionHandle>,
+    client: u64,
+}
+
+impl Drop for BareAttachment {
+    fn drop(&mut self) {
+        self.handle.command(Command::Leave {
+            client: self.client,
+        });
+        self.handle.command(Command::Shown {
+            client: self.client,
+            windows: Vec::new(),
+        });
+    }
+}
+
+async fn bare(
+    mut link: Link<impl AsyncRead + Unpin, impl AsyncWrite + Unpin>,
+    context: &Context,
+    client: u64,
+    name: SessionName,
+    window: Option<WindowId>,
+    size: Size,
+) -> Result<()> {
+    let Some(handle) = ask(context, |reply| Request::Find { name, reply }).await? else {
+        return link.send(&ServerMessage::NoSuchSession).await;
+    };
+    let chosen = context.hub.chosen(&handle.name);
+    let (reply, answer) = oneshot::channel();
+    handle.command(Command::Bare {
+        client,
+        window,
+        chosen,
+        size,
+        reply,
+    });
+    let window = match answer.await {
+        Ok(Ok(window)) => window,
+        Ok(Err(refusal)) => return link.send(&refusal).await,
+        Err(_) => return link.send(&ServerMessage::NoSuchSession).await,
+    };
+    let session = BareAttachment { handle, client };
+    let session = &session.handle;
+    tracing::debug!(session = %session.name, window = %window, "bare client attached");
+    link.send(&ServerMessage::Bare(window)).await?;
+
+    let mut changed = session.changed.clone();
+    changed.borrow_and_update();
+    let mut sent = None;
+    let mut ended = session.ended.clone();
+    loop {
+        if !sync_bare(&mut link.writer, session, window, &mut sent).await? {
+            return link.send(&ServerMessage::Exited).await;
+        }
+        if dispatch_bare(&mut link.reader, session, client, window, context)? {
+            return Ok(());
+        }
+        tokio::select! {
+            _ = changed.changed() => {
+                changed.borrow_and_update();
+            }
+            _ = async { ended.wait_for(|ended| *ended).await.is_ok() } => {
+                sync_bare(&mut link.writer, session, window, &mut sent).await?;
+                return link.send(&ServerMessage::Exited).await;
+            }
+            filled = link.reader.fill() => {
+                if !filled.context("cannot read from the client")? {
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+fn dispatch_bare(
+    reader: &mut MessageReader<impl AsyncRead + Unpin>,
+    session: &SessionHandle,
+    client: u64,
+    shown: WindowId,
+    context: &Context,
+) -> Result<bool> {
+    while let Some(message) = reader.try_recv::<ClientMessage>()? {
+        let (window, input) = match message {
+            ClientMessage::Key { window, key } => (window, Input::Key(key)),
+            ClientMessage::Paste { window, text } => (window, Input::Paste(text)),
+            ClientMessage::Mouse { window, event } => (window, Input::Mouse(event)),
+            ClientMessage::Resize { cols, rows, .. } => {
+                session.command(Command::BareResize {
+                    client,
+                    size: Size::new(cols, rows),
+                });
+                continue;
+            }
+            ClientMessage::Detach => return Ok(true),
+            _ => bail!("a bare client sent a message other than input, resize or detach"),
+        };
+        if window != shown {
+            tracing::debug!(window = %window, "input dropped for a window the bare client does not show");
+            continue;
+        }
+        session.command(Command::Seen { window });
+        let notice = !matches!(input, Input::Mouse(_));
+        forward(session, window, input, || {
+            if notice {
+                context.taps.notice(&session.name, window, client);
+            }
+        });
+    }
+    Ok(false)
+}
+
+async fn sync_bare(
+    writer: &mut MessageWriter<impl AsyncWrite + Unpin>,
+    session: &SessionHandle,
+    window: WindowId,
+    sent: &mut Option<(u64, Seen)>,
+) -> Result<bool> {
+    let state = Arc::clone(&session.state.borrow());
+    let Some(entry) = state
+        .windows
+        .get(&window)
+        .filter(|_| state.layout.contains(window))
+    else {
+        return Ok(false);
+    };
+    if sent
+        .as_ref()
+        .is_some_and(|(last, _)| *last == entry.window.generation())
+    {
+        return Ok(true);
+    }
+    let (generation, seen, contents) = entry.window.catch_up(sent.as_ref().map(|(_, seen)| seen));
+    *sent = Some((generation, seen));
+    let message = match contents {
+        Contents::Update(contents) if contents.is_empty() => return Ok(true),
+        Contents::Update(contents) => ServerMessage::Update { window, contents },
+        Contents::Snapshot(size, contents) => ServerMessage::Snapshot {
+            window,
+            cols: size.cols,
+            rows: size.rows,
+            contents,
+        },
+    };
+    send(writer, &message).await?;
+    Ok(true)
 }
 
 fn replied(reply: Reply) -> ServerMessage {
