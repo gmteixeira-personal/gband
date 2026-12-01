@@ -206,8 +206,55 @@ async fn handle(
             bare(link, context, client, session, window, size).await
         }
         ClientMessage::Events { session } => events(link, context, session).await,
+        ClientMessage::ImagePaste {
+            session,
+            window,
+            mime,
+            data,
+        } => {
+            let answer = image_paste(context, session, window, &mime, &data).await?;
+            link.send(&answer).await
+        }
         _ => bail!("the first message after info is not a request"),
     }
+}
+
+async fn image_paste(
+    context: &Context,
+    name: SessionName,
+    window: WindowId,
+    mime: &str,
+    data: &[u8],
+) -> Result<ServerMessage> {
+    let Some(handle) = ask(context, |reply| Request::Find { name, reply }).await? else {
+        return Ok(ServerMessage::NoSuchSession);
+    };
+    let (reply, answer) = oneshot::channel();
+    handle.command(Command::ProgramWindow { window, reply });
+    match answer.await {
+        Ok(Ok(_)) => {}
+        Ok(Err(refusal)) => return Ok(refusal),
+        Err(_) => return Ok(ServerMessage::NoSuchSession),
+    }
+    let base = clipboard_image_base(context.clipboard_image_dir.as_deref());
+    let path = match write_clipboard_image(&base, mime, data) {
+        Ok(path) => path,
+        Err(error) => return Ok(ServerMessage::Pasted(Err(format!("{error:#}")))),
+    };
+    let pasted = forward(
+        &handle,
+        window,
+        Input::Paste(path.to_string_lossy().into_owned()),
+        || {},
+    );
+    Ok(if pasted {
+        ServerMessage::Pasted(Ok(()))
+    } else {
+        ServerMessage::NoSuchWindow {
+            window,
+            drawn: false,
+        }
+    })
 }
 
 async fn events(
@@ -612,7 +659,8 @@ fn dispatch(
             | ClientMessage::KillSession { .. }
             | ClientMessage::Control { .. }
             | ClientMessage::BareAttach { .. }
-            | ClientMessage::Events { .. } => bail!("a request after the client attached"),
+            | ClientMessage::Events { .. }
+            | ClientMessage::ImagePaste { .. } => bail!("a request after the client attached"),
         }
     }
     Ok(false)

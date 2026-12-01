@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::session::{SessionName, SessionSummary};
 use crate::value::Value;
 
-pub const PROTOCOL_VERSION: u32 = 21;
+pub const PROTOCOL_VERSION: u32 = 22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -92,6 +92,12 @@ pub enum ClientMessage {
     },
     Events {
         session: SessionName,
+    },
+    ImagePaste {
+        session: SessionName,
+        window: WindowId,
+        mime: String,
+        data: Vec<u8>,
     },
 }
 
@@ -177,6 +183,7 @@ pub enum ServerMessage {
         windows: Vec<WatchedWindow>,
     },
     Streamed(StreamEvent),
+    Pasted(Result<(), String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

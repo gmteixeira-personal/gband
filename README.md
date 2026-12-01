@@ -111,6 +111,7 @@ Run `gband` again to attach to it.
 - `gband kill-server` stops the server and every session.
 - `gband reload`, `gband errors`, `gband eval` and `gband cmd` reload a running gband, read its errors, and run Lua and commands in it; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
 - `gband events` prints each event of the session as one JSON line, for a program that follows windows and agent states; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
+- `gband paste-image --window <n> --mime <type>` pastes the path of the image on standard input into window `n`; see [Control from a shell or an agent](#control-from-a-shell-or-an-agent).
 - `gband attach --bare [--window <n>]` shows one window over the whole terminal, with no sidebar, border or other window, and sends every key to it, the prefix key included. It shows window `n`, or without `--window` the window the client you typed in last focuses. The window takes the bare terminal's size while it shows, and other clients draw it clipped in its tile. The bare client prints `[exited]` when the window closes, and starts no server and creates no session. It works with `-r` too, so a browser terminal can show one window of a remote session.
 
 Keys typed in gband go to the focused window: this is interactive mode.
@@ -180,7 +181,7 @@ After Ctrl+Space and a layout key, what you type no longer reaches the window un
 `gband -r user@host` attaches to the session named `default` on `host`, and starts a server there when none runs.
 The client stays local: your configuration, key bindings, plugins and terminal apply, and only the windows run on `host`.
 `-s` and `-S` select the session and the server on `host`, so `gband -r user@host -S feature -s work` attaches to the session `work` of the server named `feature` there.
-`list-sessions`, `kill-session`, `kill-server`, `reload`, `errors`, `eval` and `cmd` with `-r` run on `host` as well.
+`list-sessions`, `kill-session`, `kill-server`, `reload`, `errors`, `eval`, `cmd`, `events` and `paste-image` with `-r` run on `host` as well.
 
 gband reaches `host` with your `ssh`, so your ssh configuration, keys and agent apply, and ssh asks for a password or a host key on the terminal before gband takes it.
 `host` needs a gband speaking the same protocol version.
@@ -283,7 +284,8 @@ Escape closes it and saves nothing: the `default` theme, the sidebar and the mod
 
 ### Control from a shell or an agent
 
-Four subcommands talk to a running server, so a person or a coding agent in a terminal can reload gband after editing its configuration and see whether that worked:
+Six subcommands talk to a running server.
+Four of them let a person or a coding agent in a terminal reload gband after editing its configuration and see whether that worked:
 
 - `gband reload` makes the server load its configuration again, then every client attached to the session, reading the plugins' files as they are now, and waits for each.
   A client's reload ends with `root` active, as Ctrl+Space then `!` does.
@@ -334,6 +336,20 @@ The events are the layout events, such as `WindowOpened`, `ColumnMoved` and `Win
 `gband events` attaches no client, takes `-s`, `-S` and `-r` as the other subcommands do, and follows the window's session when run in a gband window.
 It exits with status 0 when the session or the server ends and when its standard output closes, and with status 1 when no server or session is found.
 A reader that falls behind gets one `EventsMissed` line with the number of events it lost; restart `gband events` then for a fresh snapshot.
+
+`gband paste-image --window <n> --mime <type>` hands an image to the program in window `n`, so a web board can pass an image pasted in a browser terminal to Claude Code:
+
+```sh
+$ gband paste-image -s cards --window 2 --mime image/png < shot.png
+```
+
+It reads the image from standard input, up to 30 MiB.
+The server writes it to a new file under `gband-images`, as a clipboard image paste does, named `.png` for `image/png`, `.jpg` for `image/jpeg` and `.bin` for any other type.
+It then pastes the file's absolute path into window `n` as a bracketed paste, and presses no Enter.
+`gband paste-image` needs no client attached and starts no server.
+It takes `-s`, `-S` and `-r` as the other subcommands do, follows the window's session when run in a gband window, and with `-r` sends its standard input to the remote host.
+It prints nothing and exits with status 0 once the path is pasted.
+It prints one line and exits with status 1 when standard input is empty or over 30 MiB, no server or session is found, window `n` is absent or runs no program, or the server cannot write the file; an invalid invocation exits with status 2.
 
 ### Mouse
 
