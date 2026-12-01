@@ -46,6 +46,7 @@ None.
 - openspec/changes/paste-image-command/
 - README.md
 - src/main.rs
+- crates/client/src/lib.rs
 - crates/client/src/requests.rs
 - crates/protocol/src/frame.rs
 - crates/protocol/src/message.rs
@@ -53,7 +54,10 @@ None.
 - crates/protocol/tests/io.rs
 - crates/protocol/tests/messages.rs
 - crates/server/src/connection.rs
+- crates/server/src/session.rs
 - crates/server/tests/clipboard_images.rs
+- crates/server/tests/sync.rs
+- crates/test-support/src/lib.rs
 - tests/completions.rs
 - tests/paste_image.rs
 - tests/remote.rs

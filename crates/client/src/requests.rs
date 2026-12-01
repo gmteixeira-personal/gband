@@ -2,6 +2,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use gband_core::layout::WindowId;
 use gband_protocol::{
     ClientMessage, Entry, IoError, Operation, ServerMessage, SessionSummary, Target,
 };
@@ -108,6 +109,43 @@ pub fn events(
             if on_message(message)?.is_break() {
                 return Ok(());
             }
+        }
+    })
+}
+
+pub fn paste_image(
+    config: &ClientConfig,
+    transport: &impl Transport,
+    window: WindowId,
+    mime: String,
+    data: Vec<u8>,
+) -> Result<()> {
+    let session = &config.session;
+    runtime()?.block_on(async {
+        let mut connection = connect(config, transport, terminal_size()).await?;
+        connection
+            .send(&ClientMessage::ImagePaste {
+                session: session.clone(),
+                window,
+                mime,
+                data,
+            })
+            .await?;
+        match connection.receive().await? {
+            ServerMessage::Pasted(Ok(())) => Ok(()),
+            ServerMessage::Pasted(Err(reason)) => {
+                bail!("cannot write the image on {transport}: {reason}")
+            }
+            ServerMessage::NoSuchSession => bail!("no session named {session} on {transport}"),
+            ServerMessage::NoSuchWindow {
+                window,
+                drawn: false,
+            } => bail!("no window {window} in session {session} on {transport}"),
+            ServerMessage::NoSuchWindow {
+                window,
+                drawn: true,
+            } => bail!("window {window} of session {session} runs no program"),
+            _ => bail!("the server sent an unexpected answer to an image paste request"),
         }
     })
 }

@@ -67,7 +67,7 @@ fn two_frames_in_one_chunk_decode_in_order() {
 
 #[test]
 fn oversized_header_is_rejected_before_payload() {
-    let announced = 17 * 1024 * 1024;
+    let announced = 33 * 1024 * 1024;
     assert!(announced > MAX_FRAME_LEN);
     let header = (announced as u32).to_be_bytes();
     let mut decoder = Decoder::new();

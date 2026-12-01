@@ -526,6 +526,61 @@ fn remote_events_stream() {
 }
 
 #[test]
+fn remote_paste_image() {
+    let remote = Remote::new("remote-paste-image");
+    let temp = remote.root.join("tmp");
+    fs::create_dir_all(&temp).unwrap();
+    let mut server = remote
+        .command(GBAND, &["server"])
+        .env("SHELL", "/bin/sh")
+        .env("TMPDIR", &temp)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_until(|| remote.socket().exists(), "the server socket");
+    for _ in 0..2 {
+        let output = remote.run(&[
+            "eval",
+            "--on-server",
+            "-s",
+            "work",
+            "return gband.spawn({ cmd = { 'sleep', '60' } })",
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+    }
+    let output = remote.run_with_input(
+        &[
+            "-r",
+            "u@h",
+            "paste-image",
+            "-s",
+            "work",
+            "--window",
+            "2",
+            "--mime",
+            "image/png",
+        ],
+        "PNG",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        remote.recorded(),
+        ["-T -- u@h gband 'paste-image' '-s' 'work' '--window' '2' '--mime' 'image/png'"]
+    );
+    let images: Vec<PathBuf> = fs::read_dir(temp.join("gband-images"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(images.len(), 1, "{images:?}");
+    assert_eq!(fs::read(&images[0]).unwrap(), b"PNG");
+    remote.kill_server(&[]);
+    wait_process_exit(&mut server);
+}
+
+#[test]
 fn remote_server_from_another_build() {
     let remote = Remote::new("remote-other-build");
     let other = remote.root.join("gband-other");
