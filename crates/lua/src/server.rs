@@ -2,14 +2,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use gband_core::geometry::{Size, placed};
+use gband_core::input::Key;
 use gband_core::layout::{BandId, Launch, Layout, WindowId};
-use gband_protocol::{Key, Value as Data};
+use gband_protocol::Value as Data;
 use mlua::{Function, Lua, MultiValue, Table, Value};
 
 use crate::Side;
 use crate::api::{self, SpawnFields};
+use crate::control::field_name;
 use crate::error::ConfigError;
-use crate::value;
+use crate::keys::{key_names, text_keys};
+use crate::{control, value};
 
 pub const MAX_STATE: usize = 64 * 1024;
 pub const AGENT_STATE_KEY: &str = "agent_state";
@@ -17,7 +20,9 @@ pub const AGENT_STATE_KEY: &str = "agent_state";
 pub fn state_size(state: &BTreeMap<String, Data>) -> usize {
     state
         .iter()
-        .map(|(key, value)| Key::string(key.as_str()).encoded_len() + value.encoded_len())
+        .map(|(key, value)| {
+            gband_protocol::Key::string(key.as_str()).encoded_len() + value.encoded_len()
+        })
         .sum()
 }
 
@@ -34,6 +39,7 @@ pub trait Host: Send + Sync {
     fn set_window_state(&self, session: &str, window: WindowId, key: &str, value: Option<Data>);
     fn emit(&self, name: String, data: Data, session: Option<String>);
     fn spawn(&self, request: Spawn) -> Result<WindowId, String>;
+    fn send_keys(&self, session: &str, window: WindowId, keys: Vec<Key>) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,7 +209,51 @@ pub(crate) fn install(lua: &Lua, gband: &Table) -> mlua::Result<()> {
     gband.set("session", lua.create_function(session)?)?;
     gband.set("window_state", lua.create_function(window_state)?)?;
     gband.set("spawn", lua.create_function(spawn)?)?;
-    Ok(())
+    let window = lua.create_table()?;
+    window.set("send_keys", lua.create_function(send_keys)?)?;
+    window.set("send_text", lua.create_function(send_text)?)?;
+    gband.set("window", window)
+}
+
+fn send_keys(lua: &Lua, (target, keys): (Value, Value)) -> mlua::Result<()> {
+    deliver(lua, "gband.window.send_keys", &target, key_names(&keys))
+}
+
+fn send_text(lua: &Lua, (target, text): (Value, Value)) -> mlua::Result<()> {
+    let keys = control::text(&text).and_then(|text| text_keys(&text));
+    deliver(lua, "gband.window.send_text", &target, keys)
+}
+
+fn deliver(
+    lua: &Lua,
+    what: &str,
+    target: &Value,
+    keys: Result<Vec<Key>, String>,
+) -> mlua::Result<()> {
+    let session = match lua.app_data_ref::<EvalSession>() {
+        Some(eval) => eval.0.clone().ok_or_else(|| {
+            ConfigError::raise(lua, format!("{what} has no session to type into"))
+        })?,
+        None => {
+            return Err(ConfigError::raise(
+                lua,
+                format!("{what} can only be called in a chunk that `gband eval --on-server` runs"),
+            ));
+        }
+    };
+    let window = control::identifier(target).map(WindowId).ok_or_else(|| {
+        ConfigError::raise(
+            lua,
+            format!(
+                "{what}: expected a window number, found {}",
+                field_name(target)
+            ),
+        )
+    })?;
+    let keys = keys.map_err(|message| ConfigError::raise(lua, format!("{what}: {message}")))?;
+    let host = host(lua).ok_or_else(|| ConfigError::raise(lua, format!("{what} has no server")))?;
+    host.send_keys(&session, window, keys)
+        .map_err(|reason| ConfigError::raise(lua, format!("{what}: {reason}")))
 }
 
 fn text(lua: &Lua, value: &Value, what: &str) -> mlua::Result<String> {

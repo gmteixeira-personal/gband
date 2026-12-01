@@ -139,10 +139,11 @@ user/server.lua:3: `gband.keymap` is a client API; this is the server
 
 | only the client | only the server |
 |---|---|
-| `bind`, `unbind`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `window`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core` | `sessions`, `session` |
+| `bind`, `unbind`, `keymap`, `keystyle`, `settings`, `ui`, `hl`, `colorscheme`, `palette`, `layout`, `view`, `band`, `win`, `bar`, `errors`, `clear_errors`, `rpc`, `notify`, `bell`, `clipboard`, `open`, `core` | `sessions`, `session` |
 
-Every other field exists on both sides: `on`, `augroup`, `emit`, `cmd`, `opt`, `set`, `plugin`, `plugins`, `runtimepath`, `config_dir`, `side`, `api_version`, `window_state`, `action` and `spawn`.
-`emit`, `window_state`, `action`, `spawn` and the events differ between the sides, as their sections describe.
+Every other field exists on both sides: `on`, `augroup`, `emit`, `cmd`, `opt`, `set`, `plugin`, `plugins`, `runtimepath`, `config_dir`, `side`, `api_version`, `window_state`, `window`, `action` and `spawn`.
+`emit`, `window_state`, `window`, `action`, `spawn` and the events differ between the sides, as their sections describe.
+The server's `gband.window` holds only `send_keys` and `send_text`; see [Typing into a window](#typing-into-a-window-gbandwindowsend_keys-gbandwindowsend_text).
 A test file's `gband` holds only `side`, `api_version` and `core`, whose fields are the test primitives [Testing a plugin](testing.md#test-primitives-gbandcore) describes.
 Reading any other field names the sides that provide it, such as ``tests/a_spec.lua:4: `gband.opt` is a client and server API; this is the test side``, and so does reading a client primitive such as `gband.core.owner` there.
 In the server, `gband.action` holds the session actions only; reading a view or client action, such as `gband.action.focus_column_left`, is the same kind of error.
@@ -2112,6 +2113,25 @@ A missing session, a wrong type or an unknown field is an error at the line of t
 The actions apply to their sessions after the callback returns, in the order called, and tell no client to focus anything.
 An action naming a session, window or band that no longer exists changes nothing.
 They can be called only in a callback.
+
+### Typing into a window: `gband.window.send_keys`, `gband.window.send_text`
+
+The server's `gband.window` holds `send_keys` and `send_text` only.
+They take the arguments the client's forms take, and type into a window with no client attached:
+
+```sh
+$ gband eval --on-server -s work 'gband.window.send_text(1, "/ready\n")'
+```
+
+- They work only in a chunk that `gband eval --on-server` runs. Anywhere else in the server, a server command or handler included, a call is an error naming the function.
+- The window number names a window of the session of the command line.
+- The keys reach the window when the function is called, before it returns, in the order of the calls. A window the same chunk opened with `gband.spawn` can be typed into after the spawn.
+- Session actions the chunk dispatched earlier still apply after the chunk returns.
+- A window the session does not hold is an error naming the window and the session, and a session the server does not host is an error naming the session.
+- An invalid key name, a control character in the text and a wrong argument type are the client's errors. On any error, no key reaches any window.
+- The keys emit no `WindowInput` and leave a `done` agent window `done`, since no client typed them.
+
+Reading another field of the server's `gband.window`, such as `gband.window.focus`, is an error naming the field and the client.
 
 ### Reading structure: `gband.sessions`, `gband.session`
 

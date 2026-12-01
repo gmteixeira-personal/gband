@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use gband_core::geometry::Size;
+use gband_core::input::{Key as Pressed, KeyCode};
 use gband_core::layout::{
     BandId, Launch, Layout, LayoutOptions, Program, Proportion, SessionAction, Vertical,
     WindowContent, WindowId,
@@ -32,6 +33,7 @@ struct Fake {
     emitted: Mutex<Vec<(String, Value, Option<String>)>>,
     sessions: Mutex<BTreeMap<String, (Layout, Vec<u64>)>>,
     spawned: Mutex<Vec<Spawn>>,
+    sent: Mutex<Vec<(String, WindowId, Vec<Pressed>)>>,
 }
 
 impl Fake {
@@ -54,6 +56,10 @@ impl Fake {
 
     fn spawned(&self) -> Vec<Spawn> {
         self.spawned.lock().unwrap().clone()
+    }
+
+    fn sent(&self) -> Vec<(String, WindowId, Vec<Pressed>)> {
+        self.sent.lock().unwrap().clone()
     }
 }
 
@@ -101,6 +107,14 @@ impl Host for Fake {
         let mut spawned = self.spawned.lock().unwrap();
         spawned.push(request);
         Ok(WindowId(spawned.len() as u32 + 1))
+    }
+
+    fn send_keys(&self, session: &str, window: WindowId, keys: Vec<Pressed>) -> Result<(), String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((session.to_owned(), window, keys));
+        Ok(())
     }
 }
 
@@ -1024,4 +1038,80 @@ fn eval_names_the_default_session() {
     let (answer, _) = config.runtime.eval("return gband.spawn({})", &[], None);
     assert!(answer.unwrap_err().contains("`session`"));
     assert_eq!(host.spawned().len(), 1);
+}
+
+#[test]
+fn eval_sends_keys_to_the_host() {
+    let host = Arc::new(Fake::default());
+    let (_scratch, config) = server("", Arc::clone(&host));
+    let (answer, outcome) = config.runtime.eval(
+        "gband.window.send_text(1, 'a\\n')\ngband.window.send_keys(2, { 'escape', 'ctrl+c' })",
+        &[],
+        Some("work"),
+    );
+    clean(&outcome);
+    assert_eq!(answer, Ok(vec![]));
+    let plain = Pressed::plain;
+    assert_eq!(
+        host.sent(),
+        [
+            (
+                "work".to_owned(),
+                WindowId(1),
+                vec![plain(KeyCode::Char('a')), plain(KeyCode::Enter)]
+            ),
+            (
+                "work".to_owned(),
+                WindowId(2),
+                vec![
+                    plain(KeyCode::Escape),
+                    gband_lua::keys::parse_key("ctrl+c").unwrap()
+                ]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn window_input_from_a_server_command() {
+    let host = Arc::new(Fake::default());
+    let (_scratch, config) = server(
+        "\n\n\ngband.cmd.register('type', function() gband.window.send_text(1, 'x') end)",
+        Arc::clone(&host),
+    );
+    let (result, _) = config.runtime.command("type", Value::Nil, None);
+    assert!(
+        result.unwrap_err().contains("gband.window.send_text"),
+        "the command names the function"
+    );
+    assert!(host.sent().is_empty());
+}
+
+#[test]
+fn window_input_at_load() {
+    let scratch = Scratch::new("window-input-loading");
+    let path = scratch.server("local a = 1\ngband.window.send_keys(1, 'enter')");
+    let error = scratch.load_server().err().unwrap();
+    assert_error_at(&error, &path, 2, "gband.window.send_keys");
+}
+
+#[test]
+fn window_input_errors_send_nothing() {
+    let host = Arc::new(Fake::default());
+    let (_scratch, config) = server("", Arc::clone(&host));
+    for (chunk, mentions) in [
+        ("gband.window.send_keys(1, { 'enter', 'nokey' })", "nokey"),
+        ("gband.window.send_text(1, 'a\\27')", "U+001B"),
+        ("gband.window.send_text(1, 3)", "expected a string"),
+        ("gband.window.send_keys('x', 'enter')", "window number"),
+    ] {
+        let (answer, _) = config.runtime.eval(chunk, &[], Some("work"));
+        let error = answer.unwrap_err();
+        assert!(error.contains(mentions), "{chunk}: {error}");
+    }
+    let (answer, _) = config
+        .runtime
+        .eval("gband.window.send_keys(1, 'enter')", &[], None);
+    assert!(answer.unwrap_err().contains("gband.window.send_keys"));
+    assert!(host.sent().is_empty());
 }

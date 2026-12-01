@@ -718,12 +718,12 @@ function gband.window.set_height(window, height) end
 ---@param position { col: integer, row: integer }
 function gband.window.set_position(window, position) end
 
----(client) Sends a key name, or a list of them, as key presses.
+---(client and server) Sends a key name, or a list of them, as key presses. In the server, only in a chunk of `gband eval --on-server`, to a window of the command line's session, before it returns.
 ---@param window integer
 ---@param keys string|string[]
 function gband.window.send_keys(window, keys) end
 
----(client) Sends each character as a key press.
+---(client and server) Sends each character as a key press. In the server, only in a chunk of `gband eval --on-server`, to a window of the command line's session, before it returns.
 ---@param window integer
 ---@param text string
 function gband.window.send_text(window, text) end

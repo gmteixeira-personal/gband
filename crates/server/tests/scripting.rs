@@ -1287,3 +1287,115 @@ async fn new_session_whose_program_cannot_start() {
     spawn_failure(&mut client, 1, args, "/nonexistent").await;
     assert_eq!(session_names(&scripted).await, ["default"]);
 }
+
+fn eval(source: &str) -> Operation {
+    Operation::Eval {
+        source: source.to_owned(),
+        args: Vec::new(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_input_in_call_order() {
+    let scripted = start("lua-input-order", "").await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    client.wait_for_prompt(first).await;
+    let source = format!(
+        "gband.window.send_text({first}, 'echo in-order')\ngband.window.send_keys({first}, 'enter')"
+    );
+    assert_eq!(
+        scripted.server_answer(eval(&source)).await,
+        Answer::Values(Ok(Vec::new()))
+    );
+    client.wait_for_line("in-order").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_input_to_a_spawned_window() {
+    let scripted = start("lua-input-spawned", "").await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    let answer = scripted
+        .server_answer(eval(
+            "local w = gband.spawn({ cmd = 'cat' })\ngband.window.send_text(w, 'ok\\n')\nreturn w",
+        ))
+        .await;
+    let spawned = WindowId(first.0 + 1);
+    assert_eq!(
+        answer,
+        Answer::Values(Ok(vec![Value::Int(i64::from(spawned.0))]))
+    );
+    client
+        .wait_for_window(spawned, |screen| {
+            screen
+                .contents()
+                .lines()
+                .filter(|line| *line == "ok")
+                .count()
+                == 2
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_input_to_an_absent_window() {
+    let scripted = start("lua-input-absent", "").await;
+    let _client = scripted.attach().await;
+    let Answer::Values(Err(reason)) = scripted
+        .server_answer(eval("gband.window.send_text(5, 'x')"))
+        .await
+    else {
+        panic!("the eval succeeded");
+    };
+    assert!(reason.contains("window 5"), "{reason}");
+    assert!(reason.contains("default"), "{reason}");
+}
+
+async fn typed(scripted: &Scripted) -> Answer {
+    scripted.server_answer(eval("return typed")).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_input_runs_no_input_handler() {
+    let scripted = start(
+        "lua-input-no-event",
+        "typed = 0\ngband.on('WindowInput', function() typed = typed + 1 end)",
+    )
+    .await;
+    let mut client = scripted.attach().await;
+    let first = client.first();
+    client.wait_for_prompt(first).await;
+    let source = format!("gband.window.send_text({first}, 'x')");
+    assert_eq!(
+        scripted.server_answer(eval(&source)).await,
+        Answer::Values(Ok(Vec::new()))
+    );
+    press(&mut client, first, 'y').await;
+    let zero = Answer::Values(Ok(vec![Value::Int(0)]));
+    for _ in 0..100 {
+        if typed(&scripted).await != zero {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    client.pump(Duration::from_millis(300)).await;
+    assert_eq!(
+        typed(&scripted).await,
+        Answer::Values(Ok(vec![Value::Int(1)]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn server_input_leaves_a_done_window_done() {
+    let scripted = start("lua-input-done", "").await;
+    let mut client = scripted.attach().await;
+    let (_, agent) = done_agent(&mut client).await;
+    let source = format!("gband.window.send_text({agent}, 'x')");
+    assert_eq!(
+        scripted.server_answer(eval(&source)).await,
+        Answer::Values(Ok(Vec::new()))
+    );
+    client.pump(Duration::from_millis(500)).await;
+    assert_eq!(agent_state(&client, agent).as_deref(), Some("done"));
+}

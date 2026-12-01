@@ -1,6 +1,5 @@
 use gband_core::action::{Action, ClientAction, Edges, SessionCommand, Steps};
 use gband_core::geometry::placed;
-use gband_core::input::{Key, KeyCode};
 use gband_core::layout::{
     BandId, Launch, Place, Proportion, SessionAction, Weight, WindowContent, WindowHeight, WindowId,
 };
@@ -10,7 +9,7 @@ use mlua::{Lua, Table, Value};
 use crate::api::{self, Dispatch, WindowInput};
 use crate::check;
 use crate::error::ConfigError;
-use crate::keys::parse_key;
+use crate::keys::{key_names, text_keys};
 use crate::options::{self, Width};
 use crate::plugin_windows;
 use crate::removed;
@@ -63,7 +62,7 @@ fn real(value: &Value) -> Option<f64> {
     }
 }
 
-fn identifier(value: &Value) -> Option<u32> {
+pub(crate) fn identifier(value: &Value) -> Option<u32> {
     whole(value).and_then(|number| u32::try_from(number).ok())
 }
 
@@ -664,29 +663,6 @@ fn set_position(lua: &Lua, (target, value): (Value, Value)) -> mlua::Result<()> 
     )
 }
 
-fn key_names(value: &Value) -> Result<Vec<Key>, String> {
-    let parse = |name: &mlua::LuaString| {
-        let name = name.to_string_lossy();
-        parse_key(&name).map_err(|error| error.to_string())
-    };
-    match value {
-        Value::String(name) => Ok(vec![parse(name)?]),
-        Value::Table(list) => {
-            let length = list.raw_len();
-            if list.pairs::<Value, Value>().count() != length {
-                return Err("expected a key name or a list of key names".to_owned());
-            }
-            (1..=length)
-                .map(|index| match list.raw_get::<Value>(index) {
-                    Ok(Value::String(name)) => parse(&name),
-                    _ => Err("expected a key name or a list of key names".to_owned()),
-                })
-                .collect()
-        }
-        _ => Err("expected a key name or a list of key names".to_owned()),
-    }
-}
-
 fn send_keys(lua: &Lua, (target, keys): (Value, Value)) -> mlua::Result<()> {
     let what = "gband.window.send_keys";
     dispatching(lua, what)?;
@@ -702,21 +678,7 @@ fn send_keys(lua: &Lua, (target, keys): (Value, Value)) -> mlua::Result<()> {
     queue(lua, entries, what)
 }
 
-fn text_keys(text: &str) -> Result<Vec<Key>, String> {
-    text.chars()
-        .map(|c| match c {
-            '\n' | '\r' => Ok(Key::plain(KeyCode::Enter)),
-            '\t' => Ok(Key::plain(KeyCode::Tab)),
-            c if is_control(c) => Err(format!(
-                "the control character U+{:04X} cannot be sent as text",
-                u32::from(c)
-            )),
-            c => Ok(Key::plain(KeyCode::Char(c))),
-        })
-        .collect()
-}
-
-fn text(value: &Value) -> Result<String, String> {
+pub(crate) fn text(value: &Value) -> Result<String, String> {
     match value {
         Value::String(text) => Ok(text.to_string_lossy()),
         other => Err(format!("expected a string, found {}", other.type_name())),

@@ -9,7 +9,7 @@ use crate::actions::ACTIONS;
 use crate::error::{ConfigError, caller};
 use crate::removed;
 
-pub(crate) const CLIENT_ONLY: [&str; 26] = [
+pub(crate) const CLIENT_ONLY: [&str; 25] = [
     "bind",
     "unbind",
     "keymap",
@@ -21,7 +21,6 @@ pub(crate) const CLIENT_ONLY: [&str; 26] = [
     "palette",
     "layout",
     "view",
-    "window",
     "band",
     "win",
     "bar",
@@ -93,24 +92,52 @@ fn providers() -> &'static BTreeMap<String, Vec<Side>> {
     })
 }
 
-fn client_core() -> &'static Vec<String> {
-    static CORE: OnceLock<Vec<String>> = OnceLock::new();
-    CORE.get_or_init(|| {
-        let lua = Lua::new();
-        let installed = crate::runtime::install(&lua, Side::Client, None, crate::BUDGET);
-        let core = installed.and_then(|()| {
-            lua.globals()
-                .get::<Table>("gband")?
-                .raw_get::<Table>("core")
-        });
-        core.map(|core| {
-            core.pairs::<String, Value>()
+fn client_fields(table: &str) -> Vec<String> {
+    let lua = Lua::new();
+    let installed = crate::runtime::install(&lua, Side::Client, None, crate::BUDGET);
+    let fields =
+        installed.and_then(|()| lua.globals().get::<Table>("gband")?.raw_get::<Table>(table));
+    fields
+        .map(|fields| {
+            fields
+                .pairs::<String, Value>()
                 .filter_map(Result::ok)
                 .map(|(name, _)| name)
                 .collect()
         })
         .unwrap_or_default()
-    })
+}
+
+fn client_core() -> &'static Vec<String> {
+    static CORE: OnceLock<Vec<String>> = OnceLock::new();
+    CORE.get_or_init(|| client_fields("core"))
+}
+
+fn client_window() -> &'static Vec<String> {
+    static WINDOW: OnceLock<Vec<String>> = OnceLock::new();
+    WINDOW.get_or_init(|| client_fields("window"))
+}
+
+fn server_window(lua: &Lua, gband: &Table) -> mlua::Result<()> {
+    let window: Table = gband.raw_get("window")?;
+    let meta = lua.create_table()?;
+    meta.set(
+        "__index",
+        lua.create_function(|lua, (_, key): (Value, Value)| -> mlua::Result<Value> {
+            let Value::String(key) = key else {
+                return Ok(Value::Nil);
+            };
+            let key = key.to_string_lossy();
+            if !client_window().contains(&key) {
+                return Ok(Value::Nil);
+            }
+            Err(ConfigError::raise(
+                lua,
+                format!("`gband.window.{key}` is a client API; this is the server"),
+            ))
+        })?,
+    )?;
+    window.set_metatable(Some(meta))
 }
 
 fn test_core(lua: &Lua) -> mlua::Result<Table> {
@@ -237,6 +264,9 @@ pub(crate) fn guard(lua: &Lua, gband: &Table, side: Side) -> mlua::Result<()> {
         _ => Vec::new(),
     };
     actions.set_metatable(Some(foreign(names, "gband.action.", "action")?))?;
+    if side == Side::Server {
+        server_window(lua, gband)?;
+    }
     Ok(())
 }
 

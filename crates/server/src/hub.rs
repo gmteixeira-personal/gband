@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use gband_core::input::Key;
 use gband_core::layout::WindowId;
 use gband_lua::server::{Host, SessionView, Spawn};
 use gband_protocol::{Answer, Operation, Requirement, ServerMessage, SessionName, Value};
@@ -10,6 +11,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use crate::channel::Settling;
 use crate::event::{Bus, Published, SessionEvent};
 use crate::registry::{Request, SessionHandle};
+use crate::window::Input;
 
 pub const QUEUE_LIMIT: usize = 256;
 
@@ -418,6 +420,25 @@ impl Host for HubHost {
         answer
             .blocking_recv()
             .map_err(|_| format!("session {name} ended before the window opened"))?
+    }
+
+    fn send_keys(&self, session: &str, window: WindowId, keys: Vec<Key>) -> Result<(), String> {
+        let handle = self
+            .0
+            .session(session)
+            .ok_or_else(|| format!("the server hosts no session {session}"))?;
+        let state = handle.state.borrow();
+        let entry = state
+            .windows
+            .get(&window)
+            .ok_or_else(|| format!("session {session} holds no window {window}"))?;
+        for key in keys {
+            if entry.input.send(Input::Key(key)).is_err() {
+                tracing::debug!(window = %window, "input dropped because the PTY writer has stopped");
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
