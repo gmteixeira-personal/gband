@@ -350,6 +350,47 @@ fn spawn_in_the_server() {
 }
 
 #[test]
+fn window_input_functions_in_the_server() {
+    let scratch = Scratch::new("window-input-in-the-server");
+    scratch.server(
+        "local a = 1\nkinds = type(gband.window.send_text) .. ' ' .. type(gband.window.send_keys)",
+    );
+    let config = scratch.loaded_server();
+    assert!(config.errors.is_empty(), "{:?}", config.errors);
+    assert_eq!(global::<String>(&config, "kinds"), "function function");
+}
+
+#[test]
+fn other_window_functions_in_the_server() {
+    let scratch = Scratch::new("window-focus-in-the-server");
+    scratch.plugin("cards", &manifest("cards"));
+    let file = scratch.plugin_file(
+        "cards",
+        "server.lua",
+        "local a = 1\nlocal b = 2\nlocal c = gband.window.focus",
+    );
+    let config = scratch.loaded_server();
+    let error = plugin_error(&config.errors, "cards");
+    assert_error_at(error, &file, 3, "`gband.window.focus` is a client API");
+}
+
+#[test]
+fn window_table_in_a_test_file() {
+    let (lua, _) = test_side();
+    let error = lua
+        .load("local a = 1\nreturn gband.window")
+        .set_name("@spec_test.lua")
+        .exec()
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("spec_test.lua:2:"), "{error}");
+    assert!(
+        error.contains("`gband.window` is a client and server API"),
+        "{error}"
+    );
+}
+
+#[test]
 fn bars_in_the_server() {
     for field in ["bar", "errors"] {
         let scratch = Scratch::new(&format!("{field}-in-the-server"));

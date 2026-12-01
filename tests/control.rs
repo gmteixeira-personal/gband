@@ -734,3 +734,103 @@ fn spawn_that_cannot_start() {
     assert!(stderr.contains("/nonexistent"), "{stderr}");
     stop(&env, &mut server);
 }
+
+fn eval_on_server(env: &TestEnv, session: &str, chunk: &str) -> Output {
+    gband(env, &["eval", "--on-server", "-s", session, chunk])
+}
+
+fn sent(env: &TestEnv, session: &str, chunk: &str) {
+    let output = eval_on_server(env, session, chunk);
+    assert_eq!(output.status.code(), Some(0), "{}", report(&output));
+    assert_eq!(stdout(&output), "", "{}", report(&output));
+}
+
+#[test]
+fn type_a_command_with_no_client_attached() {
+    let env = TestEnv::new("control-send-text");
+    let mut server = env.start_server("/bin/sh");
+    let typed = out_file(&env, "typed");
+    sent(
+        &env,
+        "default",
+        &format!(
+            "gband.window.send_text(1, 'echo hi > {0}.part; mv {0}.part {0}\\n')",
+            typed.display()
+        ),
+    );
+    wait_until(|| typed.exists(), "the typed command's file");
+    assert_eq!(fs::read_to_string(&typed).unwrap(), "hi\n");
+    stop(&env, &mut server);
+}
+
+#[test]
+fn send_a_named_key() {
+    let env = TestEnv::new("control-send-ctrl-c");
+    let mut server = env.start_server("/bin/sh");
+    let started = out_file(&env, "started");
+    let after = out_file(&env, "after");
+    sent(
+        &env,
+        "default",
+        &format!(
+            "gband.window.send_text(1, 'touch {}; sleep 100\\n')",
+            started.display()
+        ),
+    );
+    wait_until(|| started.exists(), "the start of sleep");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    sent(&env, "default", "gband.window.send_keys(1, 'ctrl+c')");
+    sent(
+        &env,
+        "default",
+        &format!("gband.window.send_text(1, 'touch {}\\n')", after.display()),
+    );
+    wait_until(|| after.exists(), "the prompt after the interrupt");
+    stop(&env, &mut server);
+}
+
+#[test]
+fn send_a_list_of_keys() {
+    let env = TestEnv::new("control-send-keys");
+    let mut server = env.start_server("/bin/sh");
+    let ready = out_file(&env, "ready");
+    let received = out_file(&env, "received");
+    let output = eval_on_server(
+        &env,
+        "default",
+        &format!(
+            "return gband.spawn({{ cmd = {{ 'sh', '-c', 'stty raw -echo; touch {0}; head -c 2 | od -An -tx1 > {1}.part; mv {1}.part {1}' }} }})",
+            ready.display(),
+            received.display()
+        ),
+    );
+    assert_eq!(stdout(&output), "2\n", "{}", report(&output));
+    wait_until(|| ready.exists(), "the raw terminal");
+    sent(
+        &env,
+        "default",
+        "gband.window.send_keys(2, { 'escape', 'enter' })",
+    );
+    wait_until(|| received.exists(), "the received bytes");
+    assert_eq!(fs::read_to_string(&received).unwrap().trim(), "1b 0d");
+    stop(&env, &mut server);
+}
+
+#[test]
+fn window_input_for_an_absent_session() {
+    let env = TestEnv::new("control-send-absent");
+    let mut server = env.start_server("/bin/sh");
+    let output = eval_on_server(&env, "cards", "gband.window.send_keys(1, 'enter')");
+    assert_eq!(output.status.code(), Some(1), "{}", report(&output));
+    let stderr = stderr(&output);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("cards"), "{stderr}");
+    let output = gband(&env, &["list-sessions"]);
+    let listed = stdout(&output);
+    let names: Vec<&str> = listed
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(names, ["default"], "{listed}");
+    stop(&env, &mut server);
+}

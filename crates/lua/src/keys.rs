@@ -1,6 +1,9 @@
 use gband_core::input::{
     Key, KeyCode, Modifiers, MouseButton, MouseInput, MouseKey, WheelDirection,
 };
+use mlua::Value;
+
+use crate::ui::is_control;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid key name `{0}`")]
@@ -17,6 +20,43 @@ pub fn parse_key(name: &str) -> Result<Key, KeyError> {
         Pressed::Key(key) => Ok(key),
         Pressed::Mouse { .. } => Err(KeyError(name.to_owned())),
     }
+}
+
+pub(crate) fn key_names(value: &Value) -> Result<Vec<Key>, String> {
+    let parse = |name: &mlua::LuaString| {
+        let name = name.to_string_lossy();
+        parse_key(&name).map_err(|error| error.to_string())
+    };
+    match value {
+        Value::String(name) => Ok(vec![parse(name)?]),
+        Value::Table(list) => {
+            let length = list.raw_len();
+            if list.pairs::<Value, Value>().count() != length {
+                return Err("expected a key name or a list of key names".to_owned());
+            }
+            (1..=length)
+                .map(|index| match list.raw_get::<Value>(index) {
+                    Ok(Value::String(name)) => parse(&name),
+                    _ => Err("expected a key name or a list of key names".to_owned()),
+                })
+                .collect()
+        }
+        _ => Err("expected a key name or a list of key names".to_owned()),
+    }
+}
+
+pub(crate) fn text_keys(text: &str) -> Result<Vec<Key>, String> {
+    text.chars()
+        .map(|c| match c {
+            '\n' | '\r' => Ok(Key::plain(KeyCode::Enter)),
+            '\t' => Ok(Key::plain(KeyCode::Tab)),
+            c if is_control(c) => Err(format!(
+                "the control character U+{:04X} cannot be sent as text",
+                u32::from(c)
+            )),
+            c => Ok(Key::plain(KeyCode::Char(c))),
+        })
+        .collect()
 }
 
 pub fn parse_pressed(name: &str) -> Result<Pressed, KeyError> {
