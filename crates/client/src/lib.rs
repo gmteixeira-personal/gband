@@ -75,7 +75,7 @@ pub use crate::relay::{relay, run_relay};
 use crate::render::{
     Lifted, Overlay, Region, RegionKind, Ribbon, Shown, Top, draw_frame, regions, tops,
 };
-pub use crate::requests::{control, events, kill_session, list_sessions};
+pub use crate::requests::{control, events, kill_session, list_sessions, paste_image};
 pub use crate::ssh::{RemoteCommand, SshTransport};
 pub use crate::transport::{Link, Transport, UnixTransport};
 
@@ -1119,7 +1119,8 @@ impl Display {
             | ServerMessage::Bare(_)
             | ServerMessage::NoSuchWindow { .. }
             | ServerMessage::Watching { .. }
-            | ServerMessage::Streamed(_) => {
+            | ServerMessage::Streamed(_)
+            | ServerMessage::Pasted(_) => {
                 tracing::warn!("ignoring an answer to a request this client did not send");
             }
         }

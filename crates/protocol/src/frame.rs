@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub const HEADER_LEN: usize = 4;
-pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
+pub const MAX_FRAME_LEN: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FrameError {

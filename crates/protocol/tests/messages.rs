@@ -33,8 +33,8 @@ fn session(name: &str) -> SessionName {
 }
 
 #[test]
-fn protocol_version_is_twenty_one() {
-    assert_eq!(PROTOCOL_VERSION, 21);
+fn protocol_version_is_twenty_two() {
+    assert_eq!(PROTOCOL_VERSION, 22);
 }
 
 #[test]
@@ -832,22 +832,22 @@ fn focus_round_trip() {
 }
 
 #[test]
-fn version_twenty_client_meets_a_version_twenty_one_server() {
+fn version_twenty_one_client_meets_a_version_twenty_two_server() {
     let hello = encode(&Hello {
-        version: 20,
+        version: 21,
         cols: 80,
         rows: 24,
     })
     .unwrap();
     let version = leading_version(&hello[4..]).unwrap();
-    assert_eq!(version, 20);
+    assert_eq!(version, 21);
     assert_ne!(version, PROTOCOL_VERSION);
     assert_eq!(
         encode(&HelloReply::Rejected {
             version: PROTOCOL_VERSION
         })
         .unwrap(),
-        [0, 0, 0, 2, 0x01, 0x15]
+        [0, 0, 0, 2, 0x01, 0x16]
     );
 }
 
@@ -949,4 +949,20 @@ fn stream_round_trip() {
     }));
     round_trip(ServerMessage::Streamed(StreamEvent::Missed(17)));
     round_trip(ServerMessage::Streamed(StreamEvent::Ended));
+}
+
+#[test]
+fn image_paste_round_trip() {
+    round_trip(ClientMessage::ImagePaste {
+        session: session("work"),
+        window: WindowId(2),
+        mime: "image/jpeg".to_owned(),
+        data: vec![255, 216, 255],
+    });
+}
+
+#[test]
+fn pasted_round_trip() {
+    round_trip(ServerMessage::Pasted(Ok(())));
+    round_trip(ServerMessage::Pasted(Err("Permission denied".to_owned())));
 }

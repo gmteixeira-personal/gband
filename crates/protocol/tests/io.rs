@@ -4,9 +4,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use gband_core::layout::WindowId;
-use gband_protocol::{
-    ClientMessage, FrameError, IoError, MAX_FRAME_LEN, MessageReader, MessageWriter, encode,
-};
+use gband_protocol::{ClientMessage, FrameError, IoError, MessageReader, MessageWriter, encode};
 use tokio::io::{AsyncRead, ReadBuf};
 
 struct Chunks(VecDeque<Vec<u8>>);
@@ -68,7 +66,7 @@ async fn clean_end_of_stream_is_none() {
 
 #[tokio::test]
 async fn oversized_frame_is_an_error() {
-    let header = ((MAX_FRAME_LEN + 1) as u32).to_be_bytes().to_vec();
+    let header = ((33 * 1024 * 1024) as u32).to_be_bytes().to_vec();
     let mut reader = MessageReader::new(Chunks::new([header]));
     let error = reader.recv::<ClientMessage>().await.unwrap_err();
     assert!(

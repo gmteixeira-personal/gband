@@ -66,7 +66,7 @@ async fn mismatched_version_is_rejected_and_server_keeps_serving() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn version_seventeen_client_is_rejected_by_version_twenty_one() {
+async fn version_seventeen_client_is_rejected_by_version_twenty_two() {
     let server = TestServer::start("version-seventeen", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
     peer.send(&Hello {
@@ -76,12 +76,12 @@ async fn version_seventeen_client_is_rejected_by_version_twenty_one() {
     })
     .await;
     let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 21 });
+    assert_eq!(reply, HelloReply::Rejected { version: 22 });
     assert!(peer.closes().await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn version_eighteen_client_is_rejected_by_version_twenty_one() {
+async fn version_eighteen_client_is_rejected_by_version_twenty_two() {
     let server = TestServer::start("version-eighteen", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
     peer.send(&Hello {
@@ -91,12 +91,12 @@ async fn version_eighteen_client_is_rejected_by_version_twenty_one() {
     })
     .await;
     let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 21 });
+    assert_eq!(reply, HelloReply::Rejected { version: 22 });
     assert!(peer.closes().await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn version_nineteen_client_is_rejected_by_version_twenty_one() {
+async fn version_nineteen_client_is_rejected_by_version_twenty_two() {
     let server = TestServer::start("version-nineteen", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
     peer.send(&Hello {
@@ -106,12 +106,12 @@ async fn version_nineteen_client_is_rejected_by_version_twenty_one() {
     })
     .await;
     let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 21 });
+    assert_eq!(reply, HelloReply::Rejected { version: 22 });
     assert!(peer.closes().await);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn version_twenty_client_is_rejected_by_version_twenty_one() {
+async fn version_twenty_client_is_rejected_by_version_twenty_two() {
     let server = TestServer::start("version-twenty", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
     peer.send(&Hello {
@@ -121,7 +121,22 @@ async fn version_twenty_client_is_rejected_by_version_twenty_one() {
     })
     .await;
     let reply: HelloReply = peer.recv().await.unwrap();
-    assert_eq!(reply, HelloReply::Rejected { version: 21 });
+    assert_eq!(reply, HelloReply::Rejected { version: 22 });
+    assert!(peer.closes().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn version_twenty_one_client_is_rejected_by_version_twenty_two() {
+    let server = TestServer::start("version-twenty-one", &["/bin/sh"]).await;
+    let mut peer = Peer::connect(&server.socket()).await;
+    peer.send(&Hello {
+        version: 21,
+        cols: 80,
+        rows: 24,
+    })
+    .await;
+    let reply: HelloReply = peer.recv().await.unwrap();
+    assert_eq!(reply, HelloReply::Rejected { version: 22 });
     assert!(peer.closes().await);
 }
 
@@ -311,7 +326,7 @@ async fn empty_first_frame_is_closed_unanswered() {
 async fn oversized_frame_is_closed() {
     let server = TestServer::start("oversized", &["/bin/sh"]).await;
     let mut peer = Peer::connect(&server.socket()).await;
-    peer.send_bytes(&(17u32 * 1024 * 1024).to_be_bytes()).await;
+    peer.send_bytes(&(33u32 * 1024 * 1024).to_be_bytes()).await;
     assert!(peer.closes().await);
     server.attach(80, 24).await;
 }

@@ -80,6 +80,10 @@ pub enum Command {
         client: u64,
         size: Size,
     },
+    ProgramWindow {
+        window: WindowId,
+        reply: oneshot::Sender<Result<WindowId, ServerMessage>>,
+    },
     Watch {
         hub: Arc<Hub>,
         reply: oneshot::Sender<Watched>,
@@ -382,6 +386,9 @@ impl Session {
                 }
                 let _ = reply.send(resolved);
             }
+            Command::ProgramWindow { window, reply } => {
+                let _ = reply.send(self.program_window(window));
+            }
             Command::BareResize { client, size } => {
                 self.bare_sequence += 1;
                 let sequence = self.bare_sequence;
@@ -535,6 +542,10 @@ impl Session {
                 band.columns.first()?.windows.first().copied()
             })
             .ok_or(ServerMessage::NoSuchSession)?;
+        self.program_window(window)
+    }
+
+    fn program_window(&self, window: WindowId) -> Result<WindowId, ServerMessage> {
         if self.windows.contains_key(&window) && self.layout.contains(window) {
             return Ok(window);
         }

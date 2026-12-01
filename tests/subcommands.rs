@@ -4,8 +4,8 @@ use std::fs;
 use std::ops::Deref;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gband_scratch::Scratch;
 
@@ -227,6 +227,7 @@ fn help_lists_subcommands() {
                 "eval",
                 "cmd",
                 "events",
+                "paste-image",
                 "completions",
                 "install-completions",
                 "test"
@@ -261,6 +262,34 @@ fn invalid_session_name_is_rejected_without_a_log() {
         assert!(stderr.contains("session name"), "{stderr}");
         assert!(stderr.contains("ASCII letters, digits"), "{stderr}");
     }
+    assert!(!state.join("gband").exists());
+    assert!(!runtime_home(&state).exists());
+}
+
+#[test]
+fn paste_image_missing_option() {
+    let state = state_home("paste_image_missing_option");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gband"))
+        .args(["paste-image", "--mime", "image/png"])
+        .env("XDG_STATE_HOME", &*state)
+        .env("XDG_RUNTIME_DIR", runtime_home(&state))
+        .env_remove("GBAND")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let held_open = child.stdin.take();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "gband read standard input");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(held_open);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("--window"), "{stderr}");
     assert!(!state.join("gband").exists());
     assert!(!runtime_home(&state).exists());
 }

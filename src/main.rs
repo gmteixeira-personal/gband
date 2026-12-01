@@ -30,6 +30,8 @@ use gband_server::{INITIAL_AREA, SUN_PATH_MAX, Scripting, ServerConfig, TestChan
 use remote::{Destination, Host};
 use tokio::sync::watch;
 
+const PASTE_IMAGE_LIMIT: u64 = 30 * 1024 * 1024;
+
 #[derive(Parser)]
 #[command(
     version,
@@ -154,6 +156,10 @@ enum Command {
     Cmd(CmdArgs),
     #[command(about = "Print each event of the session as one JSON line")]
     Events,
+    #[command(
+        about = "Paste the image on standard input into a window of the session as a file path"
+    )]
+    PasteImage(PasteImageArgs),
     #[command(about = "Print the completion script for SHELL")]
     Completions {
         #[arg(value_name = "SHELL")]
@@ -190,6 +196,24 @@ struct AttachArgs {
         help = "Show the window numbered N [default: the focused window]"
     )]
     window: Option<u32>,
+}
+
+#[derive(Args)]
+struct PasteImageArgs {
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(1..),
+        help = "Paste into the window numbered N"
+    )]
+    window: u32,
+    #[arg(
+        long,
+        value_name = "TYPE",
+        value_parser = NonEmptyStringValueParser::new(),
+        help = "The image's MIME type, such as image/png"
+    )]
+    mime: String,
 }
 
 #[derive(Args)]
@@ -305,6 +329,7 @@ impl Command {
             | Command::Eval(_)
             | Command::Cmd(_)
             | Command::Events
+            | Command::PasteImage(_)
             | Command::Relay { .. } => Some(Role::Client),
             Command::Completions { .. } | Command::InstallCompletions { .. } | Command::Test(_) => {
                 None
@@ -324,6 +349,7 @@ impl Command {
             | Command::Eval(_)
             | Command::Cmd(_)
             | Command::Events
+            | Command::PasteImage(_)
             | Command::Completions { .. }
             | Command::InstallCompletions { .. }
             | Command::Test(_)
@@ -346,6 +372,7 @@ impl Command {
             | Command::Eval(_)
             | Command::Cmd(_)
             | Command::Events
+            | Command::PasteImage(_)
             | Command::Relay { .. } => None,
         }
     }
@@ -365,12 +392,14 @@ impl Command {
             | Command::Errors(_)
             | Command::Eval(_)
             | Command::Cmd(_)
-            | Command::Events => None,
+            | Command::Events
+            | Command::PasteImage(_) => None,
         }
     }
 
     fn reads_stdin(&self) -> bool {
-        matches!(self, Command::Eval(args) if args.source == "-")
+        matches!(self, Command::PasteImage(_))
+            || matches!(self, Command::Eval(args) if args.source == "-")
     }
 
     fn follows_the_window(&self) -> bool {
@@ -381,6 +410,7 @@ impl Command {
                 | Command::Eval(_)
                 | Command::Cmd(_)
                 | Command::Events
+                | Command::PasteImage(_)
         )
     }
 }
@@ -539,6 +569,7 @@ fn local(
         Command::Eval(args) => eval(Remote::new(socket, session, selection), args),
         Command::Cmd(args) => cmd(Remote::new(socket, session, selection), args),
         Command::Events => events(socket, session, selection),
+        Command::PasteImage(args) => paste_image(socket, session, selection, args),
         Command::Relay { size, no_start } => relay(socket, session, size, no_start),
         Command::Completions { .. } | Command::InstallCompletions { .. } | Command::Test(_) => {
             unreachable!("standalone subcommands return before logging starts")
@@ -989,6 +1020,28 @@ fn events(socket: PathBuf, session: SessionName, selection: &Selection) -> Resul
             Err(error) => Err(error).context("cannot write to standard output"),
         }
     })?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn paste_image(
+    socket: PathBuf,
+    session: SessionName,
+    selection: &Selection,
+    args: PasteImageArgs,
+) -> Result<ExitCode> {
+    let mut data = Vec::new();
+    std::io::stdin()
+        .take(PASTE_IMAGE_LIMIT + 1)
+        .read_to_end(&mut data)
+        .context("cannot read the image from standard input")?;
+    if data.is_empty() {
+        bail!("standard input holds no image");
+    }
+    if data.len() as u64 > PASTE_IMAGE_LIMIT {
+        bail!("the image on standard input is larger than 30 MiB");
+    }
+    let (config, transport) = client(socket, session, selection, false)?;
+    gband_client::paste_image(&config, &transport, WindowId(args.window), args.mime, data)?;
     Ok(ExitCode::SUCCESS)
 }
 

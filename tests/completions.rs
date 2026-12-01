@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const SUBCOMMANDS: [&str; 12] = [
+const SUBCOMMANDS: [&str; 13] = [
     "server",
     "attach",
     "list-sessions",
@@ -15,6 +15,7 @@ const SUBCOMMANDS: [&str; 12] = [
     "eval",
     "cmd",
     "events",
+    "paste-image",
     "completions",
     "install-completions",
 ];
